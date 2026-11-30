@@ -66,15 +66,31 @@ export class Panels {
   }
   buildResizer() {
     const rp = $('#rightpanel');
-    const h = el('div', { class: 'rp-resize' });
+    const h = el('div', { class: 'rp-resize', title: 'Drag to resize panel · double-click to reset' }, el('span', { class: 'grip-v' }));
     rp.prepend(h);
     h.addEventListener('pointerdown', (e) => {
-      e.preventDefault(); h.setPointerCapture(e.pointerId);
+      e.preventDefault(); h.setPointerCapture(e.pointerId); h.classList.add('dragging');
       const x0 = e.clientX, w0 = this.width;
-      const mv = (ev) => { this.width = Math.max(240, Math.min(600, w0 + x0 - ev.clientX)); rp.style.width = this.width + 'px'; this.app.onResize(); };
-      const up = () => { h.removeEventListener('pointermove', mv); h.removeEventListener('pointerup', up); store.set('rpWidth', this.width); };
+      const max = () => Math.min(720, window.innerWidth - 420);
+      const mv = (ev) => { this.width = Math.max(240, Math.min(max(), w0 + x0 - ev.clientX)); rp.style.width = this.width + 'px'; this.app.onResize(); };
+      const up = () => { h.classList.remove('dragging'); h.removeEventListener('pointermove', mv); h.removeEventListener('pointerup', up); store.set('rpWidth', this.width); };
       h.addEventListener('pointermove', mv); h.addEventListener('pointerup', up);
     });
+    h.addEventListener('dblclick', () => { this.width = 320; rp.style.width = '320px'; store.set('rpWidth', 320); this.app.onResize(); });
+  }
+  // Draggable divider between the watchlist and the symbol details
+  bindSplit(split, body) {
+    const det = this.detEl;
+    const apply = (h) => { det.style.height = h == null ? '' : h + 'px'; det.style.maxHeight = h == null ? '' : 'none'; };
+    apply(store.get('detHeight', null));
+    split.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); split.setPointerCapture(e.pointerId); split.classList.add('dragging');
+      const y0 = e.clientY, h0 = det.getBoundingClientRect().height, total = body.getBoundingClientRect().height;
+      const mv = (ev) => { const h = Math.max(0, Math.min(total - 46 - 90, h0 + y0 - ev.clientY)); apply(Math.round(h)); };
+      const up = () => { split.classList.remove('dragging'); split.removeEventListener('pointermove', mv); split.removeEventListener('pointerup', up); store.set('detHeight', parseFloat(det.style.height) || 0); };
+      split.addEventListener('pointermove', mv); split.addEventListener('pointerup', up);
+    });
+    split.addEventListener('dblclick', () => { apply(null); store.del('detHeight'); });
   }
   // Re-open the panel that was open last time; called once the charts exist.
   restore() { try { this.show(this.cur); } catch (e) { console.warn(e); this.show('watchlist'); } }
@@ -101,7 +117,9 @@ export class Panels {
       case 'watchlist': {
         body.append(head('Watchlist', ib('plus', 'Add symbol', () => D.symbolSearch(this.app, (s) => this.addSymbol(s.id))), ib('dots', 'More', (b) => this.wlMenu(b))));
         this.wlEl = el('div', { class: 'wl' }); this.detEl = el('div', { class: 'details' });
-        body.append(this.wlEl, el('div', { class: 'det-resize' }), this.detEl);
+        const split = el('div', { class: 'det-resize', title: 'Drag to resize · double-click to reset' }, el('span', { class: 'grip-h' }));
+        body.append(this.wlEl, split, this.detEl);
+        this.bindSplit(split, body);
         this.renderWatchlist(); this.renderDetails();
         break;
       }

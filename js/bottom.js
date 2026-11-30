@@ -33,6 +33,8 @@ export class Bottom {
       el('button', { class: 'icon-btn bp-min', title: 'Collapse panel', html: I.chevron, onclick: () => this.close() }));
     tabs.append(right);
     const rz = $('#bp-resize');
+    rz.innerHTML = '<span class="grip-h"></span>'; rz.title = 'Drag to resize panel · double-click to reset';
+    rz.addEventListener('dblclick', () => { this.height = 300; $('#bp-body').style.height = '300px'; store.set('bpHeight', 300); this.app.onResize(); });
     rz.addEventListener('pointerdown', (e) => {
       if (!this.cur) return;
       e.preventDefault(); rz.setPointerCapture(e.pointerId);

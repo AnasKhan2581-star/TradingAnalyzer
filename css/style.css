@@ -824,3 +824,35 @@ img.sym-badge.coin { background: transparent; object-fit: contain; }
 .kb-groups .fsec { margin-top: 14px; }
 .kb-groups .tbl.kb td:first-child { color: var(--text2); }
 .kb-groups .tbl.kb kbd { margin: 2px 0; }
+
+/* ============================== Resize handles ============================== */
+.grip-v, .grip-h { display: block; border-radius: 3px; background: var(--border2); transition: background .12s, transform .12s; pointer-events: none; }
+.grip-v { width: 4px; height: 32px; }
+.grip-h { width: 36px; height: 4px; }
+/* chart | right panel */
+.rp-resize { left: -5px; width: 10px; display: flex; align-items: center; justify-content: center; z-index: 6; }
+.rp-resize::before { content: ''; position: absolute; left: 4px; top: 0; bottom: 0; width: 2px; background: transparent; transition: background .12s; }
+.rp-resize:hover::before, .rp-resize.dragging::before { background: var(--accent); }
+.rp-resize:hover .grip-v, .rp-resize.dragging .grip-v { background: var(--accent); transform: scaleY(1.15); }
+/* watchlist | details */
+.det-resize { height: 10px; flex: none; position: relative; cursor: row-resize; display: flex; align-items: center; justify-content: center; background: var(--bg); border-top: 1px solid var(--border); touch-action: none; }
+.det-resize::before { content: ''; position: absolute; left: 0; right: 0; top: -1px; height: 2px; background: transparent; transition: background .12s; }
+.det-resize:hover::before, .det-resize.dragging::before { background: var(--accent); }
+.det-resize:hover .grip-h, .det-resize.dragging .grip-h { background: var(--accent); transform: scaleX(1.15); }
+.details { min-height: 0; }
+/* chart | bottom panel */
+#bp-resize { top: -5px; height: 10px; display: flex; align-items: center; justify-content: center; touch-action: none; }
+#bp-resize::before { content: ''; position: absolute; left: 0; right: 0; top: 4px; height: 2px; background: transparent; transition: background .12s; }
+#bp-resize:hover::before, #bp-resize:active::before { background: var(--accent); }
+#bp-resize .grip-h { opacity: 0; }
+#bp-resize:hover .grip-h, #bp-resize:active .grip-h { opacity: 1; background: var(--accent); }
+
+/* slim scrollbars (Windows / Linux show chunky grey ones by default) */
+* { scrollbar-width: thin; scrollbar-color: var(--border2) transparent; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 4px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: var(--muted); }
+::-webkit-scrollbar-button { display: none; height: 0; width: 0; }
+::-webkit-scrollbar-corner { background: transparent; }
+@media (max-width: 768px) { .rp-resize { display: none; } }
