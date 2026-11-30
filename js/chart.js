@@ -196,6 +196,7 @@ export class Chart extends Emitter {
   }
 
   /* ---------------------------- view ---------------------------- */
+  setAutoScale(pane = this.panes[0]) { pane.scale.auto = true; this.emit('autoscale', true); this.render(); }
   scrollToEnd() { this.rightIdx = this.disp.length - 1 + this.settings.rightMargin; this.panes[0].scale.auto = true; this.render(); }
   resetView() { this.spacing = 8; for (const p of this.panes) p.scale.auto = true; this.scrollToEnd(); }
   zoom(f, anchorX) {
@@ -958,8 +959,17 @@ export class Chart extends Emitter {
       if (this.cross && this.cross.pane === pane && this.cursorMode !== 'arrow') {
         label(pane, this.cross.y, fmtv(this.y2p(pane, this.cross.y)), th.crossLabel);
       }
-      // drag scale hint
-      if (!sc.auto) { ctx.fillStyle = th.text; ctx.font = FONT(9, true); ctx.fillText('A', x0 + this.axisW - 12, pane.top + pane.h - 10); ctx.font = FONT(S.scaleText); }
+      // "A" button: shown while the scale is manual; tap it to turn auto-scale back on
+      pane._autoBtn = null;
+      if (!sc.auto && pane.h > 60) {
+        const bs = 22, bx = x0 + this.axisW - bs - 6, by = pane.top + pane.h - bs - 6;
+        ctx.fillStyle = th.labelBg; ctx.strokeStyle = '#2962FF'; ctx.lineWidth = 1.5; ctx.setLineDash([]);
+        ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(bx, by, bs, bs, 5); else ctx.rect(bx, by, bs, bs); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#2962FF'; ctx.font = FONT(12, true); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('A', bx + bs / 2, by + bs / 2 + 0.5);
+        ctx.textAlign = 'left'; ctx.font = FONT(S.scaleText);
+        pane._autoBtn = [bx - 6, by - 6, bs + 12, bs + 12];
+      }
     }
   }
   _drawTimeAxis(tticks) {
@@ -1261,7 +1271,9 @@ export class Chart extends Emitter {
       if (touch) this.cross = { idx: Math.round(this.xToIdx(x)), y, pane: r.pane, touch: true };
       this.canvas.style.cursor = 'grabbing';
     } else if (r.kind === 'price') {
-      const sc = r.pane.scale; sc.auto = false;
+      const ab = r.pane._autoBtn;
+      if (ab && x >= ab[0] && x <= ab[0] + ab[2] && y >= ab[1] && y <= ab[1] + ab[3]) { this.setAutoScale(r.pane); return; }
+      const sc = r.pane.scale; // auto-scale switches off only once the axis is actually dragged
       this.drag = { kind: 'pscale', y0: y, min0: sc.min, max0: sc.max, pane: r.pane };
     } else if (r.kind === 'time') {
       this.drag = { kind: 'tscale', x0: x, sp0: this.spacing, anchor: this.rightIdx };
@@ -1385,6 +1397,8 @@ export class Chart extends Emitter {
         this._clampView(); break;
       }
       case 'pscale': {
+        if (Math.abs(y - dr.y0) < 3 && dr.pane.scale.auto) break;
+        if (dr.pane.scale.auto) { dr.pane.scale.auto = false; this.emit('autoscale', false); }
         const sc = dr.pane.scale, f = Math.exp((y - dr.y0) / 150);
         const mid = (dr.min0 + dr.max0) / 2, half = ((dr.max0 - dr.min0) / 2) * f;
         sc.min = mid - half; sc.max = mid + half; break;

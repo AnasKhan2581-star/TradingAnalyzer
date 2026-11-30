@@ -62,6 +62,7 @@ class ChartWidget {
     c.on('contextmenu', (e) => app.chartContextMenu(this, e));
     c.on('click', (e) => app.onChartClick(this, e));
     c.on('drawstate', (st) => app.emit('drawstate', this, st));
+    c.on('autoscale', () => { if (this === app.active) app.updateBottomBar(); });
   }
   async load() {
     const tok = ++this.token;
