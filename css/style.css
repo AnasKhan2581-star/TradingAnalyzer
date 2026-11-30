@@ -801,3 +801,6 @@ img.sym-badge.coin { background: transparent; object-fit: contain; }
   /* keep the selected-drawing toolbar clear of the time axis so the axis stays draggable */
   .draw-tb { bottom: 40px; }
 }
+
+/* undo / redo: dim when unavailable */
+#btnUndo:disabled, #btnRedo:disabled, .mb-act:disabled { opacity: .35; cursor: default; background: none; }

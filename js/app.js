@@ -63,6 +63,7 @@ class ChartWidget {
     c.on('click', (e) => app.onChartClick(this, e));
     c.on('drawstate', (st) => app.emit('drawstate', this, st));
     c.on('autoscale', () => { if (this === app.active) app.updateBottomBar(); });
+    c.on('history', () => { if (this === app.active) app.updateUndoRedo(); });
   }
   async load() {
     const tok = ++this.token;
@@ -285,7 +286,7 @@ class App extends Emitter {
     if (idx === this.activeIdx && !force) return;
     this.activeIdx = idx;
     this.widgets.forEach((x, i) => x.el.classList.toggle('active', i === idx && this.widgets.length > 1));
-    this.updateTopbar(); this.save(); this.emit('active', w);
+    this.updateTopbar(); this.updateUndoRedo(); this.save(); this.emit('active', w);
   }
   onResize() {
     document.body.classList.toggle('is-mobile', isMobile());
@@ -676,6 +677,12 @@ class App extends Emitter {
     $('#btnAuto').addEventListener('click', () => { const c = this.active.chart; c.panes.forEach((p) => (p.scale.auto = true)); c.render(); this.updateBottomBar(); });
   }
   setScaleMode(m) { const w = this.active; w.cfg.scaleMode = m; w.chart.scaleMode = m; w.chart.panes[0].scale.auto = true; w.chart.render(); this.updateBottomBar(); this.save(); }
+  updateUndoRedo() {
+    const c = this.active?.chart; if (!c) return;
+    const u = !c.canUndo, r = !c.canRedo;
+    for (const b of $$('#btnUndo, #mbar .mb-undo')) { b.disabled = u; b.title = u ? 'Nothing to undo' : 'Undo (Ctrl+Z)'; }
+    for (const b of $$('#btnRedo')) { b.disabled = r; b.title = r ? 'Nothing to redo' : 'Redo (Ctrl+Y)'; }
+  }
   updateBottomBar() {
     const w = this.active; if (!w) return;
     $('#btnPct').classList.toggle('on', w.cfg.scaleMode === 'percent');

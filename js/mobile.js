@@ -35,6 +35,7 @@ export function initMobile(a) {
   hub.on('quote', (id, q) => onQuote(id, q));
   window.addEventListener('resize', debounce(() => { if (!isMobile() && tab !== 'chart') setTab('chart'); }, 150));
   refresh();
+  app.updateUndoRedo();
 }
 
 /* ------------------------------------------------------------------ nav */
@@ -115,7 +116,7 @@ function buildBar() {
         act('trade2', 'Paper trading', () => { app.panels.show(null); app.bottom.open('trading'); }),
         act('dots', 'More', (b) => quickMenu(b)),
         el('span', { class: 'mb-sep' }),
-        act('undoArrow', 'Undo', () => app.active.chart.undo()))),
+        act('undoArrow', 'Undo', () => app.active.chart.undo(), 'mb-undo'))),
     // drawing-mode bar: current tool · magnet · stay in drawing mode · hide drawings | object tree · exit
     el('div', { class: 'mb-draw' },
       act('trendline', 'All drawing tools', () => document.body.classList.toggle('lt-open'), 'mbd-tool'),

@@ -309,12 +309,14 @@ export class Chart extends Emitter {
   }
 
   /* --------------------------- drawings --------------------------- */
-  snapshot() { this.undoStack.push(JSON.stringify(this.drawings.map(this._ser))); if (this.undoStack.length > 100) this.undoStack.shift(); this.redoStack = []; }
+  snapshot() { this.undoStack.push(JSON.stringify(this.drawings.map(this._ser))); if (this.undoStack.length > 100) this.undoStack.shift(); this.redoStack = []; this.emit('history'); }
+  get canUndo() { return this.undoStack.length > 0; }
+  get canRedo() { return this.redoStack.length > 0; }
   _ser(d) { const { _hit, ...r } = d; return r; }
-  undo() { if (!this.undoStack.length) return; this.redoStack.push(JSON.stringify(this.drawings.map(this._ser))); this.drawings = JSON.parse(this.undoStack.pop()); this.selected = null; this._changed(); }
-  redo() { if (!this.redoStack.length) return; this.undoStack.push(JSON.stringify(this.drawings.map(this._ser))); this.drawings = JSON.parse(this.redoStack.pop()); this.selected = null; this._changed(); }
+  undo() { if (!this.undoStack.length) return; this.redoStack.push(JSON.stringify(this.drawings.map(this._ser))); this.drawings = JSON.parse(this.undoStack.pop()); this.selected = null; this._changed(); this.emit('history'); }
+  redo() { if (!this.redoStack.length) return; this.undoStack.push(JSON.stringify(this.drawings.map(this._ser))); this.drawings = JSON.parse(this.redoStack.pop()); this.selected = null; this._changed(); this.emit('history'); }
   getDrawings() { return this.drawings.filter((d) => !TOOLS[d.type]?.temp).map(this._ser); }
-  setDrawings(list) { this.drawings = (list || []).filter((d) => TOOLS[d.type]).map((d) => ({ ...d, style: { ...TOOLS[d.type].defaults, ...d.style } })); this.selected = null; this.undoStack = []; this.redoStack = []; this.emit('select', null); this.render(); }
+  setDrawings(list) { this.drawings = (list || []).filter((d) => TOOLS[d.type]).map((d) => ({ ...d, style: { ...TOOLS[d.type].defaults, ...d.style } })); this.selected = null; this.undoStack = []; this.redoStack = []; this.emit('select', null); this.emit('history'); this.render(); }
   _changed() { this.emit('drawings', this.getDrawings()); this.emit('select', this.selected); this.render(); }
   removeDrawing(d) { if (!d) return; this.snapshot(); this.drawings = this.drawings.filter((x) => x !== d); if (this.selected === d) this.selected = null; this._changed(); }
   removeAllDrawings() { if (!this.drawings.length) return; this.snapshot(); this.drawings = []; this.selected = null; this._changed(); }
@@ -1225,6 +1227,7 @@ export class Chart extends Emitter {
   }
   _down(e) {
     if (e.button === 2) return;
+    this._zoomAnim = null;
     const { x, y } = this._pos(e);
     this.pointers.set(e.pointerId, { x, y });
     try { this.canvas.setPointerCapture(e.pointerId); } catch { /* */ }
@@ -1368,7 +1371,7 @@ export class Chart extends Emitter {
         this.render(); return;
       }
       let cur = '';
-      if (r.kind === 'price') cur = 'ns-resize';
+      if (r.kind === 'price') { const ab = r.pane?._autoBtn; cur = ab && x >= ab[0] && x <= ab[0] + ab[2] && y >= ab[1] && y <= ab[1] + ab[3] ? 'pointer' : 'ns-resize'; }
       else if (r.kind === 'time') cur = 'ew-resize';
       else if (r.kind === 'sep') cur = 'row-resize';
       else if (r.kind === 'plot') {
@@ -1479,11 +1482,38 @@ export class Chart extends Emitter {
     const { x, y } = this._pos(e), r = this._region(x, y);
     let dx = e.deltaX, dy = e.deltaY;
     if (e.deltaMode === 1) { dx *= 30; dy *= 30; }
+    else if (e.deltaMode === 2) { dx *= 300; dy *= 300; }
+    // mouse wheels send ~100 per notch; clamp so a fast flick can't jump the zoom
+    dy = clamp(dy, -150, 150);
     if (r.kind === 'price' && r.pane) {
-      const sc = r.pane.scale; sc.auto = false; const f = Math.exp(dy * 0.002); const mid = (sc.min + sc.max) / 2, half = ((sc.max - sc.min) / 2) * f; sc.min = mid - half; sc.max = mid + half; this.render(); return;
+      const sc = r.pane.scale;
+      if (sc.auto) { sc.auto = false; this.emit('autoscale', false); }
+      const f = Math.exp(dy * 0.0009); const mid = (sc.min + sc.max) / 2, half = ((sc.max - sc.min) / 2) * f; sc.min = mid - half; sc.max = mid + half; this.render(); return;
     }
     if (Math.abs(dx) > Math.abs(dy) || e.shiftKey) { this.rightIdx += (e.shiftKey ? dy : dx) / this.spacing; this._clampView(); this.render(); return; }
-    this.zoom(Math.exp(-dy * (e.ctrlKey ? 0.01 : 0.0018)), x < this.plotW ? x : undefined);
+    // ~8% per wheel notch (trackpad pinch arrives as ctrl+wheel with small deltas)
+    this.smoothZoom(Math.exp(-dy * (e.ctrlKey ? 0.012 : 0.0008)), x < this.plotW ? x : undefined);
+  }
+  // Eases the bar spacing toward a target over a few frames, keeping the bar under the cursor fixed.
+  smoothZoom(f, anchorX) {
+    const ax = anchorX ?? this.plotW - this.settings.rightMargin * this.spacing;
+    const z = this._zoomAnim;
+    const base = z ? z.target : this.spacing;
+    const target = clamp(base * f, 0.6, 80);
+    if (!z || Math.abs(z.x - ax) > 2) this._zoomAnim = { target, x: ax, idx: this.xToIdx(ax) };
+    else z.target = target;
+    if (this._zoomRaf) return;
+    const step = () => {
+      const a = this._zoomAnim; if (!a) { this._zoomRaf = 0; return; }
+      const next = this.spacing + (a.target - this.spacing) * 0.35;
+      const done = Math.abs(a.target - next) < 0.01;
+      this.spacing = done ? a.target : next;
+      this.rightIdx = a.idx + (this.plotW - a.x) / this.spacing;
+      this._clampView(); this._draw();
+      if (done) { this._zoomAnim = null; this._zoomRaf = 0; return; }
+      this._zoomRaf = requestAnimationFrame(step);
+    };
+    this._zoomRaf = requestAnimationFrame(step);
   }
 
   screenshot() {
