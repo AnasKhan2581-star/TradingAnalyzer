@@ -18,13 +18,22 @@ A full-featured, browser-based charting & trading platform in the style of profe
 
 **50+ drawing tools** — trend line, ray, info line, extended line, trend angle, arrow, horizontal line/ray, vertical line, cross line, parallel channel, regression trend, pitchfork, Fib retracement / extension / time zone / speed fan, Gann fan, XABCD, ABCD, triangle, head & shoulders, three drives, Elliott waves, long/short position, projection, price/date ranges, brush, highlighter, rectangle, circle, ellipse, triangle, path, polyline, curve, arc, text, note, callout, comment, price label, price note, signpost, arrow marks, flag, emoji. Floating style toolbar, settings dialog (style/text/coordinates), lock/hide/clone, undo/redo, object tree, favorites bar, per-symbol persistence.
 
-**Panels** — Watchlist with sections & live flashing quotes, symbol details (day range, performance, technical-rating gauge), price alerts (draggable on chart, sound + browser notifications), Data Window, Object Tree, Hotlists, Stock Screener (technical rating, RSI, performance, volatility), Script Editor (write custom JavaScript indicators with a `ta.*` library), Strategy Tester (6 built-in strategies, equity curve, trade list), Paper Trading (market/limit/stop orders, TP/SL, draggable order lines, positions & P&L).
+**Panels** — Watchlist with sections & live flashing quotes, symbol details (24h range, performance, technical-rating gauge), price alerts (draggable on chart, sound + browser notifications), Data Window, Object Tree, Hotlists, Crypto Screener (technical rating, RSI, performance, volatility), Script Editor (write custom JavaScript indicators with a `ta.*` library), Strategy Tester (6 built-in strategies, equity curve, trade list), Paper Trading (market/limit/stop orders, TP/SL, draggable order lines, positions & P&L).
 
 **Responsive** — desktop, tablet and phone layouts (bottom navigation, slide-out drawing tools, full-screen panels and bottom-sheet dialogs), dark & light themes, keyboard shortcuts.
 
-## Market data
-- **Crypto** (28 USDT pairs): real-time data from Binance's public market-data API (REST + WebSocket), with automatic REST polling fallback.
-- **Stocks, indices, forex, futures, bonds**: there is no free, keyless, browser-accessible real-time feed for these, so they run on a deterministic **market simulator** and are clearly labelled `SIM` in the UI. If Binance is unreachable, crypto also falls back to the simulator.
+## Market data — crypto only, five exchanges, all real-time
+Every USDT / USD spot pair listed on the five exchanges below is loaded live at start-up (≈5,800 pairs), straight from each exchange's public API in your browser — no server, no API keys, no simulated data:
+
+| Exchange | Pairs | Updates | History |
+|---|---|---|---|
+| Binance | USDT | WebSocket streaming | full (scroll left to load more) |
+| Coinbase | USD | every ~3 s | full |
+| OKX | USDT | every ~3 s | full |
+| Bitget | USDT | every ~3 s | full |
+| Kraken | USD | every ~5 s | latest 720 candles per timeframe (Kraken API limit) |
+
+Timeframes an exchange doesn't offer natively (e.g. 4h on Coinbase) are built by aggregating its smaller candles. Search, the screener and hotlists can be filtered by exchange; cross-exchange rankings only include coins listed on at least two of the five exchanges, which keeps single-venue junk out. Bybit was evaluated but blocks requests from many regions, and KuCoin does not allow browser (CORS) access.
 
 ## Google sign-in & cloud save
 Click **Sign in** (top-right) → **Continue with Google**. Once signed in, everything is saved to your account and synced live across devices: chart layouts, indicators & templates, all drawings, alerts & alert log, watchlists, the paper-trading account, custom scripts, strategy settings and chart preferences. Signing in on a new device downloads your saved workspace; changes made on another device appear with a "Reload" prompt.

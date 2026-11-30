@@ -1,6 +1,6 @@
 // Application dialogs
 import { el, $, fmtPrice, fmtPct, store, INTERVALS, intervalById, DAY, MIN, HOUR, WEEK, TIMEZONES, condLabel } from './util.js';
-import { SYMBOLS, TYPES, searchSymbols, findSymbol, symbolPrecision, SYMBOL_COLORS, symbolLogo } from './symbols.js';
+import { SYMBOLS, TYPES, searchSymbols, findSymbol, symbolPrecision, symbolLogo, EXCHANGES, exchangeName } from './symbols.js';
 import { INDICATORS, defaultInputs } from './indicators.js';
 import { TOOLS } from './drawings.js';
 import { hub } from './datafeed.js';
@@ -10,7 +10,7 @@ import { dialog, toast, colorSwatch, switchEl, selectEl, numberEl, formRow, menu
 /* ---------------------------- Symbol search ---------------------------- */
 export function symbolSearch(app, onPick, opts = {}) {
   let type = 'all', sel = 0, results = [];
-  const input = el('input', { class: 'inp ss-input', placeholder: 'Symbol, e.g. BTCUSDT, AAPL, EURUSD', autocomplete: 'off', spellcheck: 'false' });
+  const input = el('input', { class: 'inp ss-input', placeholder: 'Search coin, e.g. BTC, ETHUSDT, Solana', autocomplete: 'off', spellcheck: 'false' });
   input.value = opts.initial || '';
   const tabs = el('div', { class: 'ss-tabs' });
   const list = el('div', { class: 'ss-list' });
@@ -23,7 +23,7 @@ export function symbolSearch(app, onPick, opts = {}) {
     results = searchSymbols(input.value, type);
     sel = Math.min(sel, Math.max(0, results.length - 1));
     list.innerHTML = '';
-    if (!results.length) { list.append(el('div', { class: 'empty' }, 'No symbols match your criteria')); return; }
+    if (!results.length) { list.append(el('div', { class: 'empty' }, SYMBOLS.length < 100 ? 'Loading coins from exchanges…' : 'No symbols match your criteria')); return; }
     results.forEach((s, i) => {
       const q = hub.quote(s.id);
       const row = el('div', { class: 'ss-row' + (i === sel ? ' sel' : '') },
@@ -31,9 +31,8 @@ export function symbolSearch(app, onPick, opts = {}) {
         el('span', { class: 'ss-sym' }, hl(s.symbol, input.value)),
         el('span', { class: 'ss-name' }, s.name),
         el('span', { class: 'ss-px' }, q ? fmtPrice(q.last, symbolPrecision(s, q.last)) : ''),
-        el('span', { class: 'ss-type' }, s.type),
-        el('span', { class: 'ss-ex' }, s.exchange),
-        el('span', { class: 'ss-feed ' + (hub.isLive(s) ? 'live' : 'sim'), title: hub.isLive(s) ? 'Real-time' : 'Simulated' }, hub.isLive(s) ? 'LIVE' : 'SIM'));
+        el('span', { class: 'ss-type' }, s.quote),
+        el('span', { class: 'ss-feed', style: { '--exc': EXCHANGES[s.exchange]?.color }, title: exchangeName(s) }, exchangeName(s)));
       row.addEventListener('click', () => { onPick(s); d.close(); });
       list.append(row);
     });
@@ -47,6 +46,7 @@ export function symbolSearch(app, onPick, opts = {}) {
   });
   const d = dialog({ title: opts.compare ? 'Compare symbol' : 'Symbol Search', width: 720, cls: 'dlg-search', body: el('div', { class: 'ss' }, el('div', { class: 'ss-top' }, el('span', { class: 'ss-ico', html: I.search }), input), tabs, list) });
   render();
+  const off = hub.on('universe', () => { if (document.body.contains(list)) render(); else off(); });
   setTimeout(() => { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }, 40);
 }
 function hl(text, q) {
@@ -246,7 +246,8 @@ export function alertDialog(app, opts = {}) {
   const msg = el('textarea', { class: 'inp', rows: 2, placeholder: `${sym.symbol} ${condLabel(a.cond)} ${a.price}` });
   msg.value = a.message || '';
   msg.addEventListener('input', () => { a.message = msg.value; });
-  const symSel = selectEl(SYMBOLS.map((s) => ({ value: s.id, label: s.symbol })), a.symbol, (v) => { a.symbol = v; const qq = hub.quote(v); if (qq) { a.price = +qq.last.toFixed(symbolPrecision(findSymbol(v), qq.last)); price.value = a.price; } });
+  const pick = new Set([a.symbol, ...app.panels.wl.flatMap((x) => x.items), ...SYMBOLS.slice(0, 150).map((s) => s.id)]);
+  const symSel = selectEl([...pick].map(findSymbol).filter(Boolean).map((s) => ({ value: s.id, label: `${s.symbol} · ${exchangeName(s)}` })), a.symbol, (v) => { a.symbol = v; const qq = hub.quote(v); if (qq) { a.price = +qq.last.toFixed(symbolPrecision(findSymbol(v), qq.last)); price.value = a.price; } });
   const body = el('div', { class: 'form' },
     formRow('Symbol', symSel),
     formRow('Condition', selectEl(['crossing', 'crossing_up', 'crossing_down', 'greater', 'less'].map((v) => ({ value: v, label: condLabel(v) })), a.cond, (v) => { a.cond = v; })),

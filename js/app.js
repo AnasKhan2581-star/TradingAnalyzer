@@ -1,7 +1,7 @@
 // Main application controller
 import { $, $$, el, store, Emitter, intervalById, INTERVALS, DAY, HOUR, MIN, WEEK, fmtPrice, uid, download, isMobile, TimeZone, pad2, debounce, TIMEZONES, condLabel } from './util.js';
 import { hub } from './datafeed.js';
-import { SYMBOLS, findSymbol, symbolPrecision, SYMBOL_COLORS } from './symbols.js';
+import { SYMBOLS, findSymbol, symbolPrecision, symbolLogo, isLegacyId, exchangeName } from './symbols.js';
 import { Chart } from './chart.js';
 import { indicatorById, defaultInputs } from './indicators.js';
 import { TOOLS, TOOL_GROUPS, EMOJIS } from './drawings.js';
@@ -70,8 +70,9 @@ class ChartWidget {
     for (const u of this.unsubs) u(); this.unsubs = [];
     const sym = this.sym, iv = this.iv;
     const prec = symbolPrecision(sym, hub.quote(sym.id)?.last || sym.price);
-    const info = { symbol: sym.symbol, title: sym.symbol, exchange: sym.exchange, ivLabel: iv.short, intervalMs: iv.ms, precision: prec, live: hub.isLive(sym), tradeButtons: this.app.settings.tradeButtons !== false };
-    this.chart.loading = true; this.noMore = false;
+    const info = { symbol: sym.symbol, title: sym.symbol, exchange: exchangeName(sym), ivLabel: iv.short, intervalMs: iv.ms, precision: prec, live: true, tradeButtons: this.app.settings.tradeButtons !== false };
+    this.resolved = !!findSymbol(this.cfg.symbol);
+    this.chart.loading = true; this.noMore = !hub.hasHistory(sym);
     this.chart.setReplay(null);
     this.chart.setData([], info);
     this.chart.setDrawings(store.get('drawings.' + sym.id, []));
@@ -79,7 +80,6 @@ class ChartWidget {
     try { bars = await hub.getBars(sym, iv.id); } catch (e) { toast('Failed to load data: ' + e.message, 'error'); }
     if (tok !== this.token) return;
     this.chart.loading = false;
-    info.live = hub.isLive(sym);
     if (bars.length) info.precision = symbolPrecision(sym, bars[bars.length - 1].c);
     this.chart.setData(bars, info);
     this.chart.setDrawings(store.get('drawings.' + sym.id, []));
@@ -156,9 +156,37 @@ class ChartWidget {
 }
 
 /* ============================== App ============================== */
+function migrateCryptoOnly() {
+  if (store.get('cryptoOnly', false)) return;
+  const fix = (id) => (isLegacyId(id) ? null : id);
+  const widgets = store.get('widgets', null);
+  if (widgets) {
+    for (const w of widgets) { if (!fix(w.symbol)) w.symbol = 'BINANCE:BTCUSDT'; w.compares = (w.compares || []).filter((c) => fix(c.symbol)); }
+    store.set('widgets', widgets);
+  }
+  const wl = store.get('watchlist', null);
+  if (wl) store.del('watchlist'); // fresh crypto watchlist
+  const lists = store.get('wlLists', null);
+  if (lists) store.del('wlLists');
+  store.set('alerts', store.get('alerts', []).filter((a) => fix(a.symbol)));
+  store.set('recentSymbols', store.get('recentSymbols', []).filter(fix));
+  const paper = store.get('paper', null);
+  if (paper) {
+    for (const id of Object.keys(paper.positions || {})) if (!fix(id)) delete paper.positions[id];
+    paper.orders = (paper.orders || []).filter((o) => fix(o.symbol));
+    store.set('paper', paper);
+  }
+  const layouts = store.get('savedLayouts', []);
+  for (const l of layouts) for (const w of l.widgets || []) { if (!fix(w.symbol)) w.symbol = 'BINANCE:BTCUSDT'; w.compares = (w.compares || []).filter((c) => fix(c.symbol)); }
+  store.set('savedLayouts', layouts);
+  for (const k of store.keys()) if (k.startsWith('drawings.') && isLegacyId(k.slice(9))) store.del(k);
+  store.set('cryptoOnly', true);
+}
+
 class App extends Emitter {
   constructor() {
     super();
+    migrateCryptoOnly();
     this.theme = store.get('theme', matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
     this.settings = store.get('settings', {});
     this.layout = store.get('layout', '1');
@@ -174,6 +202,16 @@ class App extends Emitter {
     this.widgets = [];
     this.save = debounce(() => this._save(), 300);
   }
+  // Symbols whose quotes should be kept fresh (watchlist, charts, alerts, paper trading)
+  symbolsInUse() {
+    const ids = new Set();
+    for (const w of this.widgets) { ids.add(w.cfg.symbol); for (const c of w.cfg.compares || []) ids.add(c.symbol); }
+    for (const sec of this.panels?.wl || []) for (const id of sec.items) ids.add(id);
+    for (const a of this.alerts) if (a.active) ids.add(a.symbol);
+    const acct = this.bottom?.trading?.acct;
+    if (acct) { for (const id of Object.keys(acct.positions)) ids.add(id); for (const o of acct.orders) ids.add(o.symbol); }
+    return ids;
+  }
   _save() {
     store.set('widgets', this.widgets.map((w) => w.cfg)); store.set('layout', this.layout); store.set('active', this.activeIdx);
     store.set('settings', this.settings); store.set('theme', this.theme); store.set('favIntervals', this.favIntervals); store.set('sync', this.sync);
@@ -187,6 +225,11 @@ class App extends Emitter {
 
   init() {
     document.documentElement.dataset.theme = this.theme;
+    hub.interest = () => this.symbolsInUse();
+    hub.on('universe', () => {
+      for (const w of this.widgets) if (!w.resolved && findSymbol(w.cfg.symbol)) w.load();
+      this.updateTopbar(); this.emit('universe');
+    });
     // one-time: put newly added built-in indicators into the user's favorites
     for (const id of ['unmitigated']) {
       const done = store.get('favSeeded', []);
@@ -360,8 +403,7 @@ class App extends Emitter {
     const w = this.active; if (!w) return;
     const s = w.sym;
     $('#symName').textContent = s.symbol;
-    $('#symIcon').style.background = SYMBOL_COLORS[s.type];
-    $('#symIcon').textContent = s.symbol[0];
+    const ic = $('#symIcon'); ic.innerHTML = ''; ic.append(symbolLogo(s)); ic.title = `${s.name} · ${exchangeName(s)}`;
     const t = CHART_TYPES.find((x) => x.id === w.cfg.type) || CHART_TYPES[1];
     $('#btnType').innerHTML = I[t.icon]; $('#btnType').title = t.name;
     this.renderIntervals();

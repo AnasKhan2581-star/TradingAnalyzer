@@ -1024,7 +1024,7 @@ export class Chart extends Emitter {
         const main = el('div', { class: 'lg-row lg-main' });
         const title = el('button', { class: 'lg-title', dataset: { act: 'symbol' }, title: 'Change symbol' }, `${this.info.title || this.info.symbol}`);
         const meta = el('span', { class: 'lg-meta' }, ` · ${this.info.ivLabel} · ${this.info.exchange}`);
-        const status = el('span', { class: 'lg-status' + (this.info.live ? ' live' : ''), title: this.info.live ? 'Real-time data' : 'Simulated data' }, this.info.live ? '' : 'SIM');
+        const status = el('span', { class: 'lg-status live', title: `Real-time data · ${this.info.exchange}` });
         const ohlc = el('span', { class: 'lg-ohlc' });
         const coll = el('button', { class: 'lg-collapse', dataset: { act: 'collapse' }, title: 'Hide / show indicator legend', html: '<svg viewBox="0 0 10 10" width="10" height="10"><path d="M2 6.5l3-3 3 3" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>' });
         main.append(title, meta, status, ohlc);

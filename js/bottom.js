@@ -1,13 +1,13 @@
 // Bottom panel: Stock Screener, Script Editor, Strategy Tester, Trading Panel (paper trading)
 import { el, $, $$, store, fmtPrice, fmtPct, fmtVol, fmtSigned, fmtNum, uid, hashStr, fmtDateTime, TimeZone, isMobile, beep } from './util.js';
-import { SYMBOLS, findSymbol, symbolPrecision, SYMBOL_COLORS, TYPES, symbolLogo } from './symbols.js';
+import { SYMBOLS, findSymbol, symbolPrecision, TYPES, symbolLogo, matchesFilter, exchangeName, multiVenue } from './symbols.js';
 import { hub } from './datafeed.js';
 import { ta, sources, STRATEGIES, backtest, technicalRating, defaultInputs, INDICATORS } from './indicators.js';
 import { I } from './icons.js';
 import { dialog, toast, selectEl, numberEl, switchEl, formRow, confirmDlg, menu } from './ui.js';
 
 const TABS = [
-  { id: 'screener', label: 'Stock Screener', icon: 'screener' },
+  { id: 'screener', label: 'Crypto Screener', icon: 'screener' },
   { id: 'editor', label: 'Script Editor', icon: 'code' },
   { id: 'strategy', label: 'Strategy Tester', icon: 'strategy' },
   { id: 'trading', label: 'Trading Panel', icon: 'trade' },
@@ -168,7 +168,7 @@ class Trading {
     const s = findSymbol(symbol); const q = hub.quote(symbol);
     const prec = symbolPrecision(s, q?.last || s.price);
     const last = q?.last || s.price;
-    const o = { symbol, side, type: opt.type || 'market', qty: s.type === 'crypto' ? +(1000 / last).toPrecision(3) : s.type === 'forex' ? 10000 : 10, price: +(opt.price ?? last).toFixed(prec), tpOn: false, slOn: false, tp: +(last * 1.02).toFixed(prec), sl: +(last * 0.99).toFixed(prec) };
+    const o = { symbol, side, type: opt.type || 'market', qty: +(1000 / last).toPrecision(3), price: +(opt.price ?? last).toFixed(prec), tpOn: false, slOn: false, tp: +(last * 1.02).toFixed(prec), sl: +(last * 0.99).toFixed(prec) };
     const seg = el('div', { class: 'seg big' });
     const sideBtns = ['buy', 'sell'].map((sd) => el('button', { class: sd + (o.side === sd ? ' on' : ''), onclick: () => { o.side = sd; sideBtns.forEach((b) => b.classList.toggle('on', b.classList.contains(sd))); setDefaults(); upd(); } }, el('small', {}, sd.toUpperCase()), el('b', { class: 'tk-' + sd })));
     seg.append(...sideBtns);
@@ -483,9 +483,9 @@ class Screener {
   paintSoon() { if (this._t) return; this._t = setTimeout(() => { this._t = null; this.paint(); }, 1500); }
   render(body) {
     body.innerHTML = '';
-    const typeSel = el('div', { class: 'seg' }, ...TYPES.map((t) => el('button', { class: this.type === t.id ? 'on' : '', onclick: (e) => { this.type = t.id; e.currentTarget.parentElement.querySelectorAll('button').forEach((b) => b.classList.remove('on')); e.currentTarget.classList.add('on'); this.paint(); } }, t.label)));
+    const typeSel = el('div', { class: 'seg' }, ...TYPES.map((t) => el('button', { class: this.type === t.id ? 'on' : '', onclick: (e) => { this.type = t.id; e.currentTarget.parentElement.querySelectorAll('button').forEach((b) => b.classList.remove('on')); e.currentTarget.classList.add('on'); this.paint(); this.loadAll(); } }, t.label)));
     const search = el('input', { class: 'inp sm', placeholder: 'Filter symbols…', value: this.q });
-    search.addEventListener('input', () => { this.q = search.value; this.paint(); });
+    search.addEventListener('input', () => { this.q = search.value; this.paint(); clearTimeout(this._qt); this._qt = setTimeout(() => this.loadAll(), 600); });
     const sig = selectEl([{ value: 'any', label: 'Any rating' }, { value: 'Strong Buy', label: 'Strong Buy' }, { value: 'Buy', label: 'Buy' }, { value: 'Neutral', label: 'Neutral' }, { value: 'Sell', label: 'Sell' }, { value: 'Strong Sell', label: 'Strong Sell' }, { value: 'os', label: 'RSI < 30 (oversold)' }, { value: 'ob', label: 'RSI > 70 (overbought)' }, { value: 'gain', label: 'Change > +2%' }, { value: 'loss', label: 'Change < −2%' }], this.filter, (v) => { this.filter = v; this.paint(); });
     sig.classList.add('sm');
     this.tbl = el('div', { class: 'tbl-wrap' });
@@ -494,9 +494,18 @@ class Screener {
     this.paint();
     this.loadAll();
   }
+  // base rows: current exchange filter + search, illiquid pairs hidden unless searched for
+  baseRows() {
+    const q = this.q.trim().toUpperCase();
+    return SYMBOLS.filter((s) => matchesFilter(s, this.type)).filter((s) => {
+      if (q) return s.symbol.includes(q) || s.name.toUpperCase().includes(q);
+      if (this.type === 'all' && !multiVenue(s)) return false;
+      return (hub.quote(s.id)?.qvol || s.vol || 0) >= 100000;
+    });
+  }
   async loadAll() {
-    if (this.loading) return; this.loading = true;
-    const todo = SYMBOLS.filter((s) => !this.cache.has(s.id));
+    if (this.loading) { this.reload = true; return; } this.loading = true;
+    const todo = this.baseRows().slice(0, 100).filter((s) => !this.cache.has(s.id));
     let i = 0;
     const worker = async () => {
       while (i < todo.length) {
@@ -508,19 +517,20 @@ class Screener {
           const atr = ta.atr(bars.map((b) => b.h), bars.map((b) => b.l), c, 14);
           this.cache.set(s.id, { rating: r, w1: perf(7), m1: perf(30), volat: (atr[n - 1] / c[n - 1]) * 100 });
         } catch { this.cache.set(s.id, null); }
-        if (this.status) this.status.textContent = `Analyzed ${this.cache.size}/${SYMBOLS.length}`;
+        if (this.status) this.status.textContent = `Analyzing ${Math.min(i, todo.length)}/${todo.length} most-traded…`;
         this.paintSoon();
       }
     };
     await Promise.all([worker(), worker(), worker(), worker()]);
-    this.loading = false; if (this.status) this.status.textContent = `${SYMBOLS.length} symbols`; this.paint();
+    this.loading = false; this.paint();
+    if (this.reload) { this.reload = false; this.loadAll(); }
   }
   paint() {
     if (!this.tbl) return;
-    const cols = [['symbol', 'Symbol'], ['last', 'Price'], ['chgPct', 'Chg %'], ['chg', 'Chg'], ['vol', 'Volume'], ['w1', 'Perf 1W'], ['m1', 'Perf 1M'], ['volat', 'Volatility'], ['rsi', 'RSI (14)'], ['score', 'Technical Rating'], ['type', 'Market']];
-    let rows = SYMBOLS.filter((s) => this.type === 'all' || s.type === this.type).filter((s) => !this.q || s.symbol.includes(this.q.toUpperCase()) || s.name.toUpperCase().includes(this.q.toUpperCase())).map((s) => {
+    const cols = [['symbol', 'Symbol'], ['last', 'Price'], ['chgPct', 'Chg %'], ['chg', 'Chg'], ['vol', 'Volume 24h'], ['w1', 'Perf 1W'], ['m1', 'Perf 1M'], ['volat', 'Volatility'], ['rsi', 'RSI (14)'], ['score', 'Technical Rating'], ['type', 'Exchange']];
+    let rows = this.baseRows().map((s) => {
       const q = hub.quote(s.id) || {}, x = this.cache.get(s.id);
-      return { s, symbol: s.symbol, last: q.last, chgPct: q.chgPct, chg: q.chg, vol: (q.vol || 0) * (q.last || 0), w1: x?.w1, m1: x?.m1, volat: x?.volat, rsi: x?.rating.rsi, score: x?.rating.score, label: x?.rating.label, type: s.type };
+      return { s, symbol: s.symbol, last: q.last, chgPct: q.chgPct, chg: q.chg, vol: q.qvol || s.vol || 0, w1: x?.w1, m1: x?.m1, volat: x?.volat, rsi: x?.rating.rsi, score: x?.rating.score, label: x?.rating.label, type: exchangeName(s) };
     });
     const f = this.filter;
     if (f !== 'any') rows = rows.filter((r) => (f === 'os' ? r.rsi < 30 : f === 'ob' ? r.rsi > 70 : f === 'gain' ? r.chgPct > 2 : f === 'loss' ? r.chgPct < -2 : r.label === f));
@@ -528,7 +538,9 @@ class Screener {
     rows.sort((a, b) => { const x = a[k], y = b[k]; if (typeof x === 'string') return x.localeCompare(y) * dir; return ((isFinite(x) ? x : -Infinity) - (isFinite(y) ? y : -Infinity)) * dir; });
     const t = el('table', { class: 'tbl screener' });
     t.append(el('tr', {}, ...cols.map(([key, l]) => { const th = el('th', { class: 'sortable' + (key === k ? ' on' : '') }, l + (key === k ? (dir > 0 ? ' ▲' : ' ▼') : '')); th.addEventListener('click', () => { this.sort = { k: key, dir: key === k ? -dir : -1 }; this.paint(); }); return th; })));
-    for (const r of rows) {
+    const total = rows.length;
+    if (this.status && !this.loading) this.status.textContent = `${total.toLocaleString()} pairs${total > 200 ? ' · showing top 200' : ''} · ratings for the 100 most-traded`;
+    for (const r of rows.slice(0, 200)) {
       const prec = symbolPrecision(r.s, r.last || r.s.price);
       const rc = r.score > 0.5 ? 'sbuy' : r.score > 0.1 ? 'buy' : r.score < -0.5 ? 'ssell' : r.score < -0.1 ? 'sell' : 'neutral';
       const tr = el('tr', { class: 'clickable' },

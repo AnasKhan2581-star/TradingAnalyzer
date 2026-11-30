@@ -1,7 +1,7 @@
 // Mobile UI (≤768px): app-style chart header, symbol/interval wheels, bottom tab bar,
 // full-screen Watchlist / Explore / Alerts pages and the "Analysis hub" menu sheet.
 import { $, $$, el, store, uid, fmtPrice, fmtPct, fmtSigned, intervalById, INTERVALS, isMobile, debounce } from './util.js';
-import { SYMBOLS, findSymbol, symbolPrecision, symbolLogo, quoteCurrency } from './symbols.js';
+import { SYMBOLS, findSymbol, symbolPrecision, symbolLogo, quoteCurrency, EXCHANGES, EXCHANGE_IDS, exchangeName, multiVenue } from './symbols.js';
 import { hub } from './datafeed.js';
 import { I, CHART_TYPES, TOOL_ICON } from './icons.js';
 import { menu, toast, promptText, contextMenu, closePopup } from './ui.js';
@@ -32,6 +32,7 @@ export function initMobile(a) {
     renderDrawBanner(st); syncDrawBar();
   });
   app.on('alerts', () => { if (tab === 'alerts') renderPage(); });
+  app.on('universe', () => { refresh(); if (tab === 'watchlist' || tab === 'explore') renderPage(); });
   hub.on('quote', (id, q) => onQuote(id, q));
   window.addEventListener('resize', debounce(() => { if (!isMobile() && tab !== 'chart') setTab('chart'); }, 150));
   refresh();
@@ -85,7 +86,8 @@ function renderHeader() {
   const w = app.active; if (!w) return;
   const s = w.sym, h = $('#mhead');
   const logo = h.querySelector('.mh-logo'); logo.innerHTML = ''; logo.append(symbolLogo(s));
-  h.querySelector('.mh-name').textContent = s.type === 'crypto' ? s.symbol : s.name;
+  h.querySelector('.mh-name').textContent = s.symbol;
+  h.querySelector('.mh-sym').title = `${s.name} · ${exchangeName(s)}`;
   h.querySelector('.mh-iv').textContent = ivShort(w.cfg.interval);
   h.querySelector('.mh-ccy').textContent = quoteCurrency(s);
   const n = w.chart.indicators.length;
@@ -101,7 +103,7 @@ function paintHeader(q) {
   const last = h.querySelector('.mh-last'), chg = h.querySelector('.mh-chg');
   last.textContent = fmtPrice(q.last, prec); last.className = 'mh-last ' + (up ? 'up' : 'down');
   chg.textContent = `${fmtSigned(q.chg, prec)} (${fmtPct(q.chgPct)})`; chg.className = 'mh-chg ' + (up ? 'up' : 'down');
-  h.querySelector('.mh-mk').className = 'mh-mk ' + (q.open_ === false ? 'closed' : q.live ? 'live' : 'sim');
+  h.querySelector('.mh-mk').className = 'mh-mk live';
 }
 
 /* ------------------------------------------------------------------ bottom chart bar */
@@ -173,7 +175,8 @@ function renderWheels() {
   const w = app.active; if (!w || !$('#mbar .sym-wheel')) return;
   let recent = store.get('recentSymbols', []).filter((id) => findSymbol(id));
   if (!recent.includes(w.cfg.symbol)) recent.unshift(w.cfg.symbol);
-  for (const s of ['BINANCE:BTCUSDT', 'BINANCE:ETHUSDT', 'NASDAQ:AAPL', 'SP:SPX']) if (recent.length < 4 && !recent.includes(s)) recent.push(s);
+  for (const s of ['BINANCE:BTCUSDT', 'BINANCE:ETHUSDT', 'BINANCE:SOLUSDT', 'BINANCE:XRPUSDT']) if (recent.length < 4 && !recent.includes(s)) recent.push(s);
+  recent = recent.filter((id) => findSymbol(id));
   recent = recent.slice(0, 12);
   makeWheel($('#mbar .sym-wheel'), recent.map((id) => findSymbol(id).symbol.replace(/USDT$/, '').slice(0, 8)), recent.indexOf(w.cfg.symbol),
     (i) => app.active.setSymbol(recent[i]), () => D.symbolSearch(app, (s) => app.active.setSymbol(s.id)));
@@ -271,7 +274,7 @@ function analysisHub() {
     grid(3, tile('templates', 'Indicator templates', () => app.templatesMenu($('#mbar .mb-acts'))), tile('candles', 'Chart type', () => quickTypes()), tile('layers', 'Object Tree', openPanel('objtree'))),
     el('div', { class: 'hub-h' }, 'INFO'),
     grid(2, tile('details', 'Symbol details', () => detailsSheet()), tile('datawindow', 'Data Window', openPanel('datawindow')),
-      tile('screener', 'Stock Screener', openBottom('screener')), tile('strategy', 'Strategy Tester', openBottom('strategy')),
+      tile('screener', 'Crypto Screener', openBottom('screener')), tile('strategy', 'Strategy Tester', openBottom('strategy')),
       tile('code', 'Script Editor', openBottom('editor')), tile('hotlist', 'Hotlists', openPanel('hotlist'))),
     el('div', { class: 'hub-h' }, 'ACCOUNT & APP'),
     grid(2, cloud.user ? tile('user', cloud.user.name || 'Account', () => Account.menu(app, $('#mobilenav [data-tab=menu]'))) : tile('user', 'Sign in with Google', () => Account.signInDialog(app), 'accent'),
@@ -305,7 +308,7 @@ function symRow(id, opt = {}) {
   const s = findSymbol(id); if (!s) return null;
   const px = el('div', { class: 'mr-px' }), ch = el('div', { class: 'mr-ch' });
   const row = el('div', { class: 'mrow' + (id === app.active?.cfg.symbol ? ' active' : '') }, symbolLogo(s, 'xl'),
-    el('div', { class: 'mr-sym' }, el('b', {}, s.symbol, hub.isLive(s) ? el('span', { class: 'mr-live' }) : el('span', { class: 'mr-sim' }, 'SIM')), el('span', {}, s.name)),
+    el('div', { class: 'mr-sym' }, el('b', {}, s.symbol, el('span', { class: 'mr-ex', style: { '--exc': EXCHANGES[s.exchange]?.color } }, exchangeName(s))), el('span', {}, s.name)),
     el('div', { class: 'mr-right' }, px, ch));
   row.addEventListener('click', () => {
     if (row._swiped) { row._swiped = false; return; }
@@ -499,20 +502,31 @@ function explorePage(page) {
     return c;
   };
   const section = (title, more) => el('div', { class: 'ex-h' }, el('b', {}, title), more ? el('button', { class: 'ex-more', onclick: more }, 'See all ', el('span', { html: I.chevronR })) : '');
-  const movers = (type, dir, n = 5) => SYMBOLS.filter((s) => s.type === type).map((s) => ({ s, q: hub.quote(s.id) })).filter((x) => x.q).sort((a, b) => dir * (b.q.chgPct - a.q.chgPct)).slice(0, n).map((x) => symRow(x.s.id));
-  const openScreener = () => { setTab('chart'); app.bottom.open('screener'); };
-  let stockTab = 1;
-  const stockBox = el('div');
-  const seg = el('div', { class: 'seg ex-seg' }, ...[[1, 'Top gainers'], [-1, 'Top losers']].map(([d, l]) => el('button', { class: d === stockTab ? 'on' : '', onclick: (e) => { stockTab = d; seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === e.currentTarget)); stockBox.innerHTML = ''; stockBox.append(...movers('stock', d)); } }, l)));
-  stockBox.append(...movers('stock', 1));
+  const openScreener = (ex = 'all') => { setTab('chart'); app.bottom.screener.type = ex; app.bottom.open('screener'); };
+  // liquid pairs only (>= $1M 24h volume) so tiny listings don't dominate the movers
+  const liquid = () => SYMBOLS.filter((s) => multiVenue(s)).map((s) => ({ s, q: hub.quote(s.id) })).filter((x) => x.q && (x.q.qvol || 0) >= 1e6);
+  const lists = {
+    gainers: () => liquid().sort((a, b) => b.q.chgPct - a.q.chgPct),
+    losers: () => liquid().sort((a, b) => a.q.chgPct - b.q.chgPct),
+    active: () => liquid().sort((a, b) => b.q.qvol - a.q.qvol),
+  };
+  let mode = 'gainers';
+  const moverBox = el('div');
+  const fill = () => { moverBox.innerHTML = ''; moverBox.append(...lists[mode]().slice(0, 8).map((x) => symRow(x.s.id)).filter(Boolean)); };
+  const seg = el('div', { class: 'seg ex-seg' }, ...[['gainers', 'Top gainers'], ['losers', 'Top losers'], ['active', 'Most active']].map(([m, l]) => el('button', { class: m === mode ? 'on' : '', onclick: (e) => { mode = m; seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === e.currentTarget)); fill(); } }, l)));
+  fill();
+  const btc = ['BINANCE:BTCUSDT', 'COINBASE:BTCUSD', 'OKX:BTCUSDT', 'BITGET:BTCUSDT', 'KRAKEN:BTCUSD'];
+  const counts = Object.fromEntries(EXCHANGE_IDS.map((ex) => [ex, SYMBOLS.filter((s) => s.exchange === ex).length]));
   body.append(
     section('Market summary'),
-    el('div', { class: 'ex-cards' }, ...['SP:SPX', 'NASDAQ:NDX', 'DJ:DJI', 'BINANCE:BTCUSDT', 'BINANCE:ETHUSDT', 'OANDA:XAUUSD', 'XETR:DAX', 'TVC:NI225'].map(card)),
-    section('Stocks', openScreener), seg, stockBox,
-    section('Crypto movers', openScreener), ...movers('crypto', 1, 6),
-    section('Forex & commodities'), ...['FX:EURUSD', 'FX:GBPUSD', 'FX:USDJPY', 'OANDA:XAUUSD', 'NYMEX:USOIL'].map((id) => symRow(id)),
+    el('div', { class: 'ex-cards' }, ...['BINANCE:BTCUSDT', 'BINANCE:ETHUSDT', 'BINANCE:SOLUSDT', 'BINANCE:BNBUSDT', 'BINANCE:XRPUSDT', 'BINANCE:DOGEUSDT', 'BINANCE:ADAUSDT', 'BINANCE:SUIUSDT'].filter(findSymbol).map(card)),
+    section('Crypto movers', () => openScreener()), seg, moverBox,
+    section('Bitcoin across exchanges'), ...btc.map((id) => symRow(id)).filter(Boolean),
+    section('Exchanges'),
+    el('div', { class: 'hub-grid c2' }, ...EXCHANGE_IDS.map((ex) => el('button', { class: 'hub-tile ex-tile', style: { '--exc': EXCHANGES[ex].color }, onclick: () => openScreener(ex) },
+      el('span', { class: 'ex-dot' }), el('span', { class: 'ht-l' }, EXCHANGES[ex].name), el('span', { class: 'muted sm' }, `${(counts[ex] || 0).toLocaleString()} pairs`)))),
     section('Tools'),
-    el('div', { class: 'hub-grid c2' }, ...[['screener', 'Stock Screener', 'screener'], ['strategy', 'Strategy Tester', 'strategy'], ['code', 'Script Editor', 'editor'], ['trade2', 'Paper Trading', 'trading']].map(([icon, l, id]) =>
+    el('div', { class: 'hub-grid c2' }, ...[['screener', 'Crypto Screener', 'screener'], ['strategy', 'Strategy Tester', 'strategy'], ['code', 'Script Editor', 'editor'], ['trade2', 'Paper Trading', 'trading']].map(([icon, l, id]) =>
       el('button', { class: 'hub-tile', onclick: () => { setTab('chart'); app.bottom.open(id); } }, el('span', { class: 'ht-i', html: I[icon] }), el('span', { class: 'ht-l' }, l)))),
   );
   page.append(head, body);

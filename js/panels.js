@@ -1,6 +1,6 @@
 // Right sidebar panels
 import { el, $, $$, store, fmtPrice, fmtPct, fmtVol, fmtSigned, uid, isMobile, fmtDateTime, TimeZone, condLabel, DAY } from './util.js';
-import { SYMBOLS, findSymbol, symbolPrecision, SYMBOL_COLORS, symbolLogo } from './symbols.js';
+import { SYMBOLS, findSymbol, symbolPrecision, symbolLogo, EXCHANGES, TYPES, matchesFilter, exchangeName, multiVenue } from './symbols.js';
 import { hub } from './datafeed.js';
 import { technicalRating, sources, ta } from './indicators.js';
 import { TOOLS } from './drawings.js';
@@ -9,11 +9,12 @@ import { menu, contextMenu, promptText, toast, confirmDlg } from './ui.js';
 import * as D from './dialogs.js';
 
 const DEFAULT_WL = [
-  { name: 'INDICES', open: true, items: ['SP:SPX', 'NASDAQ:NDX', 'DJ:DJI', 'CBOE:VIX', 'XETR:DAX'] },
-  { name: 'STOCKS', open: true, items: ['NASDAQ:AAPL', 'NASDAQ:MSFT', 'NASDAQ:NVDA', 'NASDAQ:TSLA', 'NASDAQ:AMZN', 'NASDAQ:META', 'NASDAQ:GOOGL'] },
-  { name: 'CRYPTO', open: true, items: ['BINANCE:BTCUSDT', 'BINANCE:ETHUSDT', 'BINANCE:SOLUSDT', 'BINANCE:BNBUSDT', 'BINANCE:XRPUSDT', 'BINANCE:DOGEUSDT'] },
-  { name: 'FOREX', open: true, items: ['FX:EURUSD', 'FX:GBPUSD', 'FX:USDJPY', 'FX:DXY'] },
-  { name: 'FUTURES', open: true, items: ['OANDA:XAUUSD', 'NYMEX:USOIL', 'CME:ES1!'] },
+  { name: 'MAJORS', open: true, items: ['BINANCE:BTCUSDT', 'BINANCE:ETHUSDT', 'BINANCE:BNBUSDT', 'BINANCE:SOLUSDT', 'BINANCE:XRPUSDT', 'BINANCE:DOGEUSDT'] },
+  { name: 'ALTCOINS', open: true, items: ['BINANCE:ADAUSDT', 'BINANCE:AVAXUSDT', 'BINANCE:LINKUSDT', 'BINANCE:SUIUSDT', 'BINANCE:TONUSDT', 'BINANCE:PEPEUSDT', 'BINANCE:NEARUSDT'] },
+  { name: 'COINBASE', open: false, items: ['COINBASE:BTCUSD', 'COINBASE:ETHUSD', 'COINBASE:SOLUSD', 'COINBASE:XRPUSD'] },
+  { name: 'OKX', open: false, items: ['OKX:BTCUSDT', 'OKX:ETHUSDT', 'OKX:SOLUSDT'] },
+  { name: 'BITGET', open: false, items: ['BITGET:BTCUSDT', 'BITGET:ETHUSDT', 'BITGET:SOLUSDT'] },
+  { name: 'KRAKEN', open: false, items: ['KRAKEN:BTCUSD', 'KRAKEN:ETHUSD', 'KRAKEN:SOLUSD'] },
 ];
 const PANELS = [
   { id: 'watchlist', icon: 'watchlist', title: 'Watchlist, details and news' },
@@ -41,6 +42,7 @@ export class Panels {
     app.on('drawings', () => this.refresh(['objtree']));
     app.on('indicators', () => this.refresh(['objtree']));
     app.on('alerts', () => this.refresh(['alerts']));
+    app.on('universe', () => this.refresh(['watchlist', 'hotlist']));
     app.on('crosshair', () => { if (this.cur === 'datawindow') this.renderDataWindow(); });
     app.on('bar', () => { if (this.cur === 'datawindow' && !this.app.active.chart.cross) this.renderDataWindow(); });
     setInterval(() => { if (this.cur === 'hotlist') this.renderHotlist(); }, 3000);
@@ -53,7 +55,7 @@ export class Panels {
       bar.append(b);
     }
     bar.append(el('div', { class: 'rb-spacer' }));
-    const bottomBtns = [['screener', 'screener', 'Stock Screener'], ['editor', 'code', 'Script Editor'], ['strategy', 'strategy', 'Strategy Tester'], ['trading', 'trade', 'Trading Panel']];
+    const bottomBtns = [['screener', 'screener', 'Crypto Screener'], ['editor', 'code', 'Script Editor'], ['strategy', 'strategy', 'Strategy Tester'], ['trading', 'trade', 'Trading Panel']];
     for (const [id, icon, title] of bottomBtns) {
       const b = el('button', { class: 'rb-btn', title, html: I[icon], dataset: { b: id } });
       b.addEventListener('click', () => this.app.bottom.toggle(id));
@@ -128,7 +130,7 @@ export class Panels {
       { label: 'Add section', icon: 'plus', onClick: async () => { const n = await promptText('Section name', 'NEW SECTION'); if (n) { this.wl.push({ name: n.toUpperCase(), open: true, items: [] }); this.saveWl(); this.renderWatchlist(); } } },
       { label: 'Sort by change %', icon: 'chart', onClick: () => { for (const s of this.wl) s.items.sort((a, b) => (hub.quote(b)?.chgPct || 0) - (hub.quote(a)?.chgPct || 0)); this.saveWl(); this.renderWatchlist(); } },
       { label: 'Sort by symbol', icon: 'menu', onClick: () => { for (const s of this.wl) s.items.sort(); this.saveWl(); this.renderWatchlist(); } },
-      { label: 'Add all crypto', icon: 'plusCircle', onClick: () => { let sec = this.wl.find((s) => s.name === 'CRYPTO'); if (!sec) this.wl.push(sec = { name: 'CRYPTO', open: true, items: [] }); for (const s of SYMBOLS) if (s.type === 'crypto' && !sec.items.includes(s.id)) sec.items.push(s.id); this.saveWl(); this.renderWatchlist(); } },
+      { label: 'Add top 20 by volume', icon: 'plusCircle', onClick: () => { let sec = this.wl.find((s) => s.name === 'TOP 20'); if (!sec) this.wl.push(sec = { name: 'TOP 20', open: true, items: [] }); const have = new Set(this.wl.flatMap((x) => x.items)); for (const s of SYMBOLS.filter((x) => x.exchange === 'BINANCE' && !/^(USDC|FDUSD|TUSD|USDP|DAI|EUR)$/.test(x.base)).slice(0, 20)) if (!have.has(s.id)) sec.items.push(s.id); this.saveWl(); this.renderWatchlist(); } },
       { divider: true },
       { label: 'Reset watchlist', icon: 'trash', danger: true, onClick: () => { this.wl = JSON.parse(JSON.stringify(DEFAULT_WL)); this.saveWl(); this.renderWatchlist(); } },
     ]);
@@ -155,7 +157,7 @@ export class Panels {
         const s = findSymbol(id); if (!s) continue;
         const last = el('span', { class: 'wl-last' }), chg = el('span', { class: 'wl-chg' }), pct = el('span', { class: 'wl-pct' });
         const row = el('div', { class: 'wl-row' + (id === activeId ? ' active' : ''), draggable: 'true' },
-          el('span', { class: 'wl-sym' }, symbolLogo(s, 'sm'), el('span', { class: 'wl-name', title: s.name }, s.symbol), hub.isLive(s) ? el('span', { class: 'dot-live', title: 'Real-time' }) : null),
+          el('span', { class: 'wl-sym' }, symbolLogo(s, 'sm'), el('span', { class: 'wl-name', title: `${s.name} · ${exchangeName(s)}` }, s.symbol), el('span', { class: 'wl-ex' + (s.exchange === 'BINANCE' ? ' bin' : ''), title: exchangeName(s) }, EXCHANGES[s.exchange]?.short || '')),
           last, chg, pct,
           el('button', { class: 'wl-x', title: 'Remove', html: '&times;', onclick: (e) => { e.stopPropagation(); sec.items = sec.items.filter((x) => x !== id); this.saveWl(); this.renderWatchlist(); } }));
         row.addEventListener('click', () => { this.app.active.setSymbol(id); if (this.app.sync.symbol) this.app.widgets.forEach((w) => w !== this.app.active && w.setSymbol(id)); this.app.updateTopbar(); if (isMobile()) this.show(null); });
@@ -214,7 +216,7 @@ export class Panels {
     box.append(
       el('div', { class: 'det-top' }, symbolLogo(s, 'lg'),
         el('div', {}, el('div', { class: 'det-sym' }, s.symbol, el('span', { class: 'det-ex' }, ' · ' + s.exchange)), el('div', { class: 'det-name' }, s.name))),
-      el('div', { class: 'det-price' }, el('span', { class: 'det-last' }), el('span', { class: 'det-cur' }, s.type === 'crypto' ? 'USDT' : s.type === 'forex' ? '' : 'USD'), el('span', { class: 'det-chg' })),
+      el('div', { class: 'det-price' }, el('span', { class: 'det-last' }), el('span', { class: 'det-cur' }, s.quote), el('span', { class: 'det-chg' })),
       el('div', { class: 'det-status' }),
       el('div', { class: 'det-range' }, el('div', { class: 'dr-lbl' }, el('span', { class: 'dr-lo' }), el('span', {}, "DAY'S RANGE"), el('span', { class: 'dr-hi' })), el('div', { class: 'dr-bar' }, el('div', { class: 'dr-fill' }), el('div', { class: 'dr-pin' }))),
       el('div', { class: 'det-grid' }),
@@ -229,14 +231,13 @@ export class Panels {
     const s = this.app.active.sym, prec = symbolPrecision(s, q.last);
     box.querySelector('.det-last').textContent = fmtPrice(q.last, prec);
     const ch = box.querySelector('.det-chg'); ch.textContent = `${fmtSigned(q.chg, prec)}  ${fmtPct(q.chgPct)}`; ch.className = 'det-chg ' + (q.chg >= 0 ? 'up' : 'down');
-    const open = q.open_ !== false;
-    box.querySelector('.det-status').innerHTML = `<span class="mk ${open ? 'open' : 'closed'}"></span>${open ? (q.live ? 'Market open · Real-time data (Binance)' : 'Market open · Simulated data') : 'Market closed · Simulated data'}`;
+    box.querySelector('.det-status').innerHTML = `<span class="mk open"></span>Market open 24/7 · Real-time data from ${exchangeName(s)}${s.exchange === 'BINANCE' ? ' (streaming)' : ''}`;
     box.querySelector('.dr-lo').textContent = fmtPrice(q.low, prec); box.querySelector('.dr-hi').textContent = fmtPrice(q.high, prec);
     const r = q.high - q.low, pos = r ? (q.last - q.low) / r : 0.5;
     box.querySelector('.dr-pin').style.left = `calc(${(pos * 100).toFixed(1)}% - 4px)`;
     box.querySelector('.dr-fill').style.width = (pos * 100).toFixed(1) + '%';
     box.querySelector('.det-grid').innerHTML = [
-      ['Open', fmtPrice(q.open, prec)], [s.type === 'crypto' ? '24h Open' : 'Prev close', fmtPrice(q.prev, prec)], ['Volume', fmtVol(q.vol)], [s.type === 'crypto' ? 'Quote vol' : 'Day high', s.type === 'crypto' ? fmtVol(q.qvol) : fmtPrice(q.high, prec)],
+      ['24h High', fmtPrice(q.high, prec)], ['24h Open', fmtPrice(q.prev, prec)], [`Volume (${s.base})`, fmtVol(q.vol)], [`Volume (${s.quote})`, fmtVol(q.qvol)],
     ].map(([a, b]) => `<div><span>${a}</span><b>${b}</b></div>`).join('');
   }
   async loadRating(s) {
@@ -328,17 +329,17 @@ export class Panels {
     for (const [id, l] of [['gainers', 'Gainers'], ['losers', 'Losers'], ['active', 'Most active']]) {
       tabs.append(el('button', { class: this.hlTab === id ? 'on' : '', onclick: () => { this.hlTab = id; this.renderHotlist(); } }, l));
     }
-    const types = el('select', { class: 'inp sm' }, ...['all', 'stock', 'crypto', 'forex', 'index', 'futures'].map((t) => el('option', { value: t, selected: t === this.hlType }, t === 'all' ? 'All markets' : t)));
+    const types = el('select', { class: 'inp sm' }, ...TYPES.map((t) => el('option', { value: t.id, selected: t.id === this.hlType }, t.id === 'all' ? 'All exchanges' : t.label)));
     types.addEventListener('change', () => { this.hlType = types.value; this.renderHotlist(); });
     box.append(el('div', { class: 'hl-top' }, tabs, types));
-    let list = SYMBOLS.filter((s) => this.hlType === 'all' || s.type === this.hlType).map((s) => ({ s, q: hub.quote(s.id) })).filter((x) => x.q);
+    let list = SYMBOLS.filter((s) => matchesFilter(s, this.hlType) && (this.hlType !== 'all' || multiVenue(s))).map((s) => ({ s, q: hub.quote(s.id) })).filter((x) => x.q && (x.q.qvol || 0) >= 250000);
     if (this.hlTab === 'gainers') list.sort((a, b) => b.q.chgPct - a.q.chgPct);
     else if (this.hlTab === 'losers') list.sort((a, b) => a.q.chgPct - b.q.chgPct);
-    else list.sort((a, b) => (b.q.vol * b.q.last) - (a.q.vol * a.q.last));
+    else list.sort((a, b) => (b.q.qvol || 0) - (a.q.qvol || 0));
     for (const { s, q } of list.slice(0, 25)) {
       const prec = symbolPrecision(s, q.last);
       const row = el('div', { class: 'wl-row' }, el('span', { class: 'wl-sym' }, symbolLogo(s, 'sm'), el('span', { class: 'wl-name' }, s.symbol)),
-        el('span', { class: 'wl-last' }, fmtPrice(q.last, prec)), el('span', { class: 'wl-chg' }, this.hlTab === 'active' ? fmtVol(q.vol * q.last) : ''), el('span', { class: 'wl-pct ' + (q.chgPct >= 0 ? 'up' : 'down') }, fmtPct(q.chgPct)));
+        el('span', { class: 'wl-last' }, fmtPrice(q.last, prec)), el('span', { class: 'wl-chg' }, this.hlTab === 'active' ? fmtVol(q.qvol) : EXCHANGES[s.exchange]?.short), el('span', { class: 'wl-pct ' + (q.chgPct >= 0 ? 'up' : 'down') }, fmtPct(q.chgPct)));
       row.addEventListener('click', () => this.app.active.setSymbol(s.id));
       box.append(row);
     }

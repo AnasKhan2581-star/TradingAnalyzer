@@ -1,294 +1,364 @@
-import { Emitter, intervalById, alignTime, nextTime, prevTime, hashStr, mulberry32, gauss, DAY } from './util.js';
-import { SYMBOLS, symbolPrecision } from './symbols.js';
+// Real-time crypto market data from five spot exchanges, called directly from the browser
+// (all of these public APIs allow cross-origin requests).
+//   Binance  – REST + WebSocket streaming
+//   Coinbase, OKX, Bitget, Kraken – REST, polled every few seconds
+// Timeframes an exchange does not provide are built by aggregating a smaller native timeframe.
+import { Emitter, intervalById, alignTime, MIN, HOUR, DAY } from './util.js';
+import { SYMBOLS, EXCHANGES, makeSymbol, setUniverse, saveUniverseCache, setCoinNames, findSymbol } from './symbols.js';
 
-const REST = ['https://data-api.binance.vision', 'https://api.binance.com', 'https://api1.binance.com', 'https://api3.binance.com'];
-const WSS = ['wss://data-stream.binance.vision/ws', 'wss://stream.binance.com:9443/ws', 'wss://stream.binance.com:443/ws'];
-const YEAR = 365 * DAY;
+async function getJSON(url, timeout = 12000) {
+  const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), timeout);
+  try {
+    const r = await fetch(url, { signal: ctl.signal });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return await r.json();
+  } finally { clearTimeout(to); }
+}
+const num = (v) => +v || 0;
+const isoSec = (ms) => new Date(ms).toISOString();
 
-/* ------------------------------ Binance ------------------------------ */
-class Binance {
-  constructor(hub) {
-    this.hub = hub; this.base = null; this.ws = null; this.wsIdx = 0; this.streams = new Map(); // stream -> Set(cb)
-    this.reqId = 1; this.wsOk = false; this.failed = false; this.pollTimer = null;
+// Aggregate ascending native bars into target-interval bars (calendar-aligned via alignTime)
+function aggregate(bars, iv) {
+  const out = [];
+  let cur = null;
+  for (const b of bars) {
+    const t = alignTime(b.t, iv);
+    if (!cur || cur.t !== t) { cur = { t, o: b.o, h: b.h, l: b.l, c: b.c, v: b.v, _first: b.t }; out.push(cur); }
+    else { if (b.h > cur.h) cur.h = b.h; if (b.l < cur.l) cur.l = b.l; cur.c = b.c; cur.v += b.v; }
   }
-  async json(path) {
-    const bases = this.base ? [this.base, ...REST.filter((b) => b !== this.base)] : REST;
-    let lastErr;
-    for (const b of bases) {
-      try {
-        const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 9000);
-        const r = await fetch(b + path, { signal: ctl.signal }); clearTimeout(to);
-        if (r.ok) { this.base = b; return await r.json(); }
-        lastErr = new Error('HTTP ' + r.status);
-        if (r.status === 400) throw lastErr;
-      } catch (e) { lastErr = e; if (e.message === 'HTTP 400') break; }
-    }
-    throw lastErr || new Error('Binance unreachable');
+  if (out.length > 1 && out[0]._first !== out[0].t) out.shift(); // drop leading partial bucket
+  for (const b of out) delete b._first;
+  return out;
+}
+const asc = (bars) => bars.sort((a, b) => a.t - b.t).filter((b, i, a) => !i || b.t !== a[i - 1].t);
+
+/* ------------------------------------------------------------------ adapters */
+const BN = 'https://data-api.binance.vision';
+const BN_WS = ['wss://data-stream.binance.vision/ws', 'wss://stream.binance.com:9443/ws'];
+
+const ADAPTERS = {
+  BINANCE: {
+    natives: { '1m': MIN, '3m': 3 * MIN, '5m': 5 * MIN, '15m': 15 * MIN, '30m': 30 * MIN, '1h': HOUR, '2h': 2 * HOUR, '4h': 4 * HOUR, '6h': 6 * HOUR, '12h': 12 * HOUR, '1d': DAY, '3d': 3 * DAY, '1w': 7 * DAY, '1M': 30 * DAY },
+    stream: true,
+    async universe() {
+      const d = await getJSON(`${BN}/api/v3/ticker/24hr?type=MINI`, 20000);
+      const syms = [], quotes = [];
+      for (const x of d) {
+        if (!x.symbol.endsWith('USDT') || !(num(x.quoteVolume) > 0) || !x.count) continue;
+        const base = x.symbol.slice(0, -4); if (!base) continue;
+        const s = makeSymbol('BINANCE', base, 'USDT', x.symbol, num(x.quoteVolume), num(x.lastPrice));
+        syms.push(s); quotes.push([s.id, quoteOf(num(x.lastPrice), num(x.openPrice), num(x.highPrice), num(x.lowPrice), num(x.volume), num(x.quoteVolume))]);
+      }
+      return { syms, quotes };
+    },
+    async klines(s, nat, endTime) {
+      const d = await getJSON(`${BN}/api/v3/klines?symbol=${s.native}&interval=${nat}&limit=1000${endTime ? '&endTime=' + (endTime - 1) : ''}`);
+      return d.map((k) => ({ t: k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] }));
+    },
+    async latest(s, nat, n) { return this.klines(s, nat); void n; },
+  },
+
+  COINBASE: {
+    // granularity in seconds; 300 candles max per request
+    natives: { '1m': MIN, '5m': 5 * MIN, '15m': 15 * MIN, '1h': HOUR, '6h': 6 * HOUR, '1d': DAY },
+    gran: { '1m': 60, '5m': 300, '15m': 900, '1h': 3600, '6h': 21600, '1d': 86400 },
+    async universe() {
+      const [prods, stats] = await Promise.all([getJSON('https://api.exchange.coinbase.com/products', 20000), getJSON('https://api.exchange.coinbase.com/products/stats', 20000)]);
+      const syms = [], quotes = [];
+      for (const p of prods) {
+        if (p.quote_currency !== 'USD' || p.status !== 'online' || p.trading_disabled) continue;
+        const st = stats[p.id]?.stats_24hour; if (!st) continue;
+        const last = num(st.last), vol = num(st.volume);
+        const s = makeSymbol('COINBASE', p.base_currency, 'USD', p.id, vol * last, last);
+        syms.push(s); quotes.push([s.id, quoteOf(last, num(st.open), num(st.high), num(st.low), vol, vol * last)]);
+      }
+      return { syms, quotes };
+    },
+    async page(s, nat, end) {
+      const g = this.gran[nat], start = end - 300 * g * 1000;
+      const d = await getJSON(`https://api.exchange.coinbase.com/products/${s.native}/candles?granularity=${g}&start=${isoSec(start)}&end=${isoSec(end - 1000)}`);
+      return d.map((k) => ({ t: k[0] * 1000, o: +k[3], h: +k[2], l: +k[1], c: +k[4], v: +k[5] }));
+    },
+    async klines(s, nat, endTime, pages = 4) {
+      let end = endTime || Date.now() + 60000, out = [];
+      for (let i = 0; i < pages; i++) {
+        const b = await this.page(s, nat, end); if (!b.length) break;
+        out = out.concat(b); end = Math.min(...b.map((x) => x.t));
+      }
+      return asc(out);
+    },
+    async latest(s, nat) { return asc(await this.page(s, nat, Date.now() + 60000)); },
+  },
+
+  OKX: {
+    natives: { '1m': MIN, '3m': 3 * MIN, '5m': 5 * MIN, '15m': 15 * MIN, '30m': 30 * MIN, '1h': HOUR, '2h': 2 * HOUR, '4h': 4 * HOUR, '6h': 6 * HOUR, '12h': 12 * HOUR, '1d': DAY, '1w': 7 * DAY, '1M': 30 * DAY },
+    bar: { '1m': '1m', '3m': '3m', '5m': '5m', '15m': '15m', '30m': '30m', '1h': '1H', '2h': '2H', '4h': '4H', '6h': '6Hutc', '12h': '12Hutc', '1d': '1Dutc', '1w': '1Wutc', '1M': '1Mutc' },
+    async universe() {
+      const d = (await getJSON('https://www.okx.com/api/v5/market/tickers?instType=SPOT', 20000)).data || [];
+      const syms = [], quotes = [];
+      for (const x of d) {
+        if (!x.instId.endsWith('-USDT')) continue;
+        const last = num(x.last), qv = num(x.volCcy24h); if (!(qv > 0)) continue;
+        const s = makeSymbol('OKX', x.instId.slice(0, -5), 'USDT', x.instId, qv, last);
+        syms.push(s); quotes.push([s.id, quoteOf(last, num(x.open24h), num(x.high24h), num(x.low24h), num(x.vol24h), qv)]);
+      }
+      return { syms, quotes };
+    },
+    rows: (d) => (d.data || []).map((k) => ({ t: +k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] })),
+    async klines(s, nat, endTime) {
+      if (!endTime) return asc(this.rows(await getJSON(`https://www.okx.com/api/v5/market/candles?instId=${s.native}&bar=${this.bar[nat]}&limit=300`)));
+      let after = endTime, out = [];
+      for (let i = 0; i < 3; i++) {
+        const b = this.rows(await getJSON(`https://www.okx.com/api/v5/market/history-candles?instId=${s.native}&bar=${this.bar[nat]}&limit=100&after=${after}`));
+        if (!b.length) break; out = out.concat(b); after = Math.min(...b.map((x) => x.t));
+      }
+      return asc(out);
+    },
+    async latest(s, nat) { return asc(this.rows(await getJSON(`https://www.okx.com/api/v5/market/candles?instId=${s.native}&bar=${this.bar[nat]}&limit=100`))); },
+  },
+
+  BITGET: {
+    natives: { '1m': MIN, '3m': 3 * MIN, '5m': 5 * MIN, '15m': 15 * MIN, '30m': 30 * MIN, '1h': HOUR, '4h': 4 * HOUR, '6h': 6 * HOUR, '12h': 12 * HOUR, '1d': DAY, '3d': 3 * DAY, '1w': 7 * DAY, '1M': 30 * DAY },
+    gran: { '1m': '1min', '3m': '3min', '5m': '5min', '15m': '15min', '30m': '30min', '1h': '1h', '4h': '4h', '6h': '6Hutc', '12h': '12Hutc', '1d': '1Dutc', '3d': '3Dutc', '1w': '1Wutc', '1M': '1Mutc' },
+    async universe() {
+      const d = (await getJSON('https://api.bitget.com/api/v2/spot/market/tickers', 20000)).data || [];
+      const syms = [], quotes = [];
+      for (const x of d) {
+        if (!x.symbol.endsWith('USDT')) continue;
+        const last = num(x.lastPr), qv = num(x.usdtVolume || x.quoteVolume); if (!(qv > 0)) continue;
+        const s = makeSymbol('BITGET', x.symbol.slice(0, -4), 'USDT', x.symbol, qv, last);
+        syms.push(s); quotes.push([s.id, quoteOf(last, num(x.open), num(x.high24h), num(x.low24h), num(x.baseVolume), qv)]);
+      }
+      return { syms, quotes };
+    },
+    rows: (d) => (d.data || []).map((k) => ({ t: +k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] })),
+    async klines(s, nat, endTime) {
+      if (!endTime) return asc(this.rows(await getJSON(`https://api.bitget.com/api/v2/spot/market/candles?symbol=${s.native}&granularity=${this.gran[nat]}&limit=1000`)));
+      let end = endTime - 1, out = [];
+      for (let i = 0; i < 3; i++) {
+        const b = this.rows(await getJSON(`https://api.bitget.com/api/v2/spot/market/history-candles?symbol=${s.native}&granularity=${this.gran[nat]}&limit=200&endTime=${end}`));
+        if (!b.length) break; out = out.concat(b); end = Math.min(...b.map((x) => x.t)) - 1;
+      }
+      return asc(out);
+    },
+    async latest(s, nat) { return asc(this.rows(await getJSON(`https://api.bitget.com/api/v2/spot/market/candles?symbol=${s.native}&granularity=${this.gran[nat]}&limit=100`))); },
+  },
+
+  KRAKEN: {
+    // Kraken serves only the most recent 720 candles per timeframe (no deeper history).
+    natives: { '1m': MIN, '5m': 5 * MIN, '15m': 15 * MIN, '30m': 30 * MIN, '1h': HOUR, '4h': 4 * HOUR, '1d': DAY },
+    mins: { '1m': 1, '5m': 5, '15m': 15, '30m': 30, '1h': 60, '4h': 240, '1d': 1440 },
+    noHistory: true,
+    async pairs() {
+      try { const c = JSON.parse(localStorage.getItem('ta_kraken_pairs') || 'null'); if (c && Date.now() - c.t < 7 * DAY) return c.p; } catch { /* ignore */ }
+      const r = (await getJSON('https://api.kraken.com/0/public/AssetPairs', 20000)).result || {};
+      const p = {};
+      for (const [k, v] of Object.entries(r)) {
+        if (!v.wsname || v.status && v.status !== 'online') continue;
+        const [b, q] = v.wsname.split('/'); if (q !== 'USD') continue;
+        p[k] = b === 'XBT' ? 'BTC' : b === 'XDG' ? 'DOGE' : b;
+      }
+      try { localStorage.setItem('ta_kraken_pairs', JSON.stringify({ t: Date.now(), p })); } catch { /* ignore */ }
+      return p;
+    },
+    async universe() {
+      const [pairs, tick] = await Promise.all([this.pairs(), getJSON('https://api.kraken.com/0/public/Ticker', 20000)]);
+      const res = tick.result || {}, syms = [], quotes = [];
+      for (const [k, base] of Object.entries(pairs)) {
+        const x = res[k]; if (!x) continue;
+        const last = num(x.c[0]), vol = num(x.v[1]), qv = vol * num(x.p[1]); if (!(qv > 0)) continue;
+        const s = makeSymbol('KRAKEN', base, 'USD', k, qv, last);
+        syms.push(s); quotes.push([s.id, quoteOf(last, num(x.o), num(x.h[1]), num(x.l[1]), vol, qv)]);
+      }
+      return { syms, quotes };
+    },
+    async klines(s, nat, endTime, since) {
+      if (endTime) return [];
+      const d = await getJSON(`https://api.kraken.com/0/public/OHLC?pair=${s.native}&interval=${this.mins[nat]}${since ? '&since=' + Math.floor(since / 1000) : ''}`);
+      const key = Object.keys(d.result || {}).find((k) => k !== 'last');
+      return key ? d.result[key].map((k) => ({ t: k[0] * 1000, o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[6] })) : [];
+    },
+    async latest(s, nat, n, since) { return this.klines(s, nat, null, since); },
+  },
+};
+
+function quoteOf(last, open, high, low, vol, qvol) {
+  const prev = open || last;
+  return { last, prev, open: prev, chg: last - prev, chgPct: prev ? (last / prev - 1) * 100 : 0, high, low, vol, qvol, time: Date.now(), live: true, open_: true };
+}
+
+// Largest native timeframe that evenly builds the requested one
+function nativeFor(ad, ivId) {
+  const iv = intervalById(ivId);
+  if (ad.natives[ivId]) return { nat: ivId, agg: false };
+  let best = null;
+  for (const [k, ms] of Object.entries(ad.natives)) {
+    if (ms > iv.ms || ms > DAY) continue;
+    if (iv.ms % ms !== 0 && iv.ms < 7 * DAY) continue;
+    if (!best || ms > ad.natives[best]) best = k;
   }
-  async klines(sym, ivId, endTime, limit = 1000) {
-    const q = `/api/v3/klines?symbol=${sym}&interval=${ivId}&limit=${limit}${endTime ? '&endTime=' + (endTime - 1) : ''}`;
-    const d = await this.json(q);
-    return d.map((k) => ({ t: k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] }));
-  }
-  async tickers(list) {
-    const q = '/api/v3/ticker/24hr?symbols=' + encodeURIComponent(JSON.stringify(list));
-    return this.json(q);
-  }
-  // --- websocket multiplexing ---
+  return { nat: best || '1m', agg: true };
+}
+
+/* ------------------------------------------------------------------ Binance websocket */
+class BinanceWS {
+  constructor(hub) { this.hub = hub; this.ws = null; this.idx = 0; this.streams = new Map(); this.reqId = 1; this.poll = null; }
   connect() {
-    if (this.ws && (this.ws.readyState === 0 || this.ws.readyState === 1)) return;
-    const url = WSS[this.wsIdx % WSS.length];
+    if (this.ws && this.ws.readyState <= 1) return;
     let opened = false;
-    try { this.ws = new WebSocket(url); } catch { this.startPolling(); return; }
+    try { this.ws = new WebSocket(BN_WS[this.idx % BN_WS.length]); } catch { this.startPolling(); return; }
     const ws = this.ws;
     ws.onopen = () => {
-      opened = true; this.wsOk = true; this.stopPolling();
+      opened = true; this.stopPolling();
       const params = [...this.streams.keys()];
       for (let i = 0; i < params.length; i += 100) ws.send(JSON.stringify({ method: 'SUBSCRIBE', params: params.slice(i, i + 100), id: this.reqId++ }));
       this.hub.emit('status', { live: true });
     };
     ws.onmessage = (ev) => {
       let m; try { m = JSON.parse(ev.data); } catch { return; }
-      if (Array.isArray(m)) { const set = this.streams.get('!miniTicker@arr'); if (set) for (const f of set) f(m); return; }
+      if (Array.isArray(m)) { for (const f of this.streams.get('!miniTicker@arr') || []) f(m); return; }
       if (m.e === 'kline') {
         const set = this.streams.get(`${m.s.toLowerCase()}@kline_${m.k.i}`);
         if (set) { const k = m.k; const bar = { t: k.t, o: +k.o, h: +k.h, l: +k.l, c: +k.c, v: +k.v }; for (const f of set) f(bar); }
       }
     };
     ws.onclose = () => {
-      if (this.ws !== ws) return;
-      this.wsOk = false; this.ws = null;
-      if (!opened) this.wsIdx++;
+      if (this.ws !== ws) return; this.ws = null;
+      if (!opened) this.idx++;
       if (this.streams.size) { this.startPolling(); setTimeout(() => this.connect(), opened ? 1500 : 4000); }
     };
     ws.onerror = () => { try { ws.close(); } catch { /* */ } };
   }
   sub(stream, cb) {
     let set = this.streams.get(stream);
-    if (!set) {
-      set = new Set(); this.streams.set(stream, set);
-      if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify({ method: 'SUBSCRIBE', params: [stream], id: this.reqId++ }));
-    }
-    set.add(cb);
-    this.connect();
-    return () => {
-      set.delete(cb);
-      if (!set.size) {
-        this.streams.delete(stream);
-        if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify({ method: 'UNSUBSCRIBE', params: [stream], id: this.reqId++ }));
-      }
-    };
+    if (!set) { set = new Set(); this.streams.set(stream, set); if (this.ws?.readyState === 1) this.ws.send(JSON.stringify({ method: 'SUBSCRIBE', params: [stream], id: this.reqId++ })); }
+    set.add(cb); this.connect();
+    return () => { set.delete(cb); if (!set.size) { this.streams.delete(stream); if (this.ws?.readyState === 1) this.ws.send(JSON.stringify({ method: 'UNSUBSCRIBE', params: [stream], id: this.reqId++ })); } };
   }
-  // REST polling fallback while the websocket is down
+  // REST fallback while the socket is down (e.g. networks that block websockets)
   startPolling() {
-    if (this.pollTimer) return;
-    this.pollTimer = setInterval(async () => {
+    if (this.poll) return;
+    this.poll = setInterval(async () => {
       for (const [stream, set] of this.streams) {
-        if (!set.size) continue;
-        try {
-          if (stream === '!miniTicker@arr') {
-            const list = SYMBOLS.filter((s) => s.feed === 'binance').map((s) => s.symbol);
-            const d = await this.tickers(list);
-            const arr = d.map((x) => ({ s: x.symbol, c: x.lastPrice, o: x.openPrice, h: x.highPrice, l: x.lowPrice, v: x.volume, q: x.quoteVolume }));
-            for (const f of set) f(arr);
-          } else {
-            const [sym, rest] = stream.split('@kline_');
-            const k = await this.klines(sym.toUpperCase(), rest, null, 2);
-            for (const b of k) for (const f of set) f(b);
-          }
-        } catch { /* ignore */ }
+        if (!set.size || stream === '!miniTicker@arr') continue;
+        const [sym, iv] = stream.split('@kline_');
+        try { const d = await getJSON(`${BN}/api/v3/klines?symbol=${sym.toUpperCase()}&interval=${iv}&limit=2`); for (const k of d) for (const f of set) f({ t: k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] }); } catch { /* */ }
       }
-    }, 4000);
+    }, 3000);
   }
-  stopPolling() { clearInterval(this.pollTimer); this.pollTimer = null; }
+  stopPolling() { clearInterval(this.poll); this.poll = null; }
 }
 
-/* ------------------------------ Simulator ------------------------------ */
-const isWeekend = (t) => { const d = new Date(t).getUTCDay(); return d === 0 || d === 6; };
-
-class SimMarket {
-  constructor(hub) {
-    this.hub = hub; this.state = new Map(); this.cache = new Map(); this.subs = new Map();
-    this.timer = setInterval(() => this.tick(), 1000);
-  }
-  closesWeekend(sym) { return sym.type !== 'crypto'; }
-  isOpen(sym, t = Date.now()) { return !(this.closesWeekend(sym) && isWeekend(t)); }
-  baseVol(sym) {
-    switch (sym.type) {
-      case 'stock': return 2.5e9 / Math.max(5, sym.price);
-      case 'index': return 2e9;
-      case 'forex': return 2.5e5;
-      case 'bond': return 1e5;
-      case 'futures': return 4e5;
-      default: return 2e9 / Math.max(1e-9, sym.price);
-    }
-  }
-  st(sym) {
-    let s = this.state.get(sym.id);
-    if (s) return s;
-    const today = Math.floor(Date.now() / DAY);
-    const r0 = mulberry32(hashStr(sym.id + ':anchor:' + today));
-    const price = sym.price * Math.exp(gauss(r0) * sym.vol * 0.06);
-    s = { sym, price, rnd: mulberry32(hashStr(sym.id + ':live:' + Date.now())), daily: null, prec: symbolPrecision(sym, sym.price) };
-    this.state.set(sym.id, s);
-    s.daily = this.generate(sym, intervalById('1d'), price, Date.now(), 1500, 'd');
-    this.cache.set(sym.id + '|1d', s.daily);
-    const d = s.daily, n = d.length;
-    s.prev = n > 1 ? d[n - 2].c : d[n - 1].o;
-    return s;
-  }
-  // Generate `count` bars ending at the bar containing `endT`, last close = lastClose (walk backwards)
-  generate(sym, iv, lastClose, endT, count, salt) {
-    const rnd = mulberry32(hashStr(`${sym.id}|${iv.id}|${salt}|${alignTime(endT, iv)}`));
-    const sigBar = sym.vol * Math.sqrt(Math.min(iv.ms, 30 * DAY) / YEAR) * (this.closesWeekend(sym) && iv.ms < DAY ? 1.25 : 1);
-    const bv = this.baseVol(sym) * Math.min(iv.ms, 30 * DAY) / DAY;
-    const out = new Array(count);
-    let t = alignTime(endT, iv);
-    const skip = this.closesWeekend(sym) && iv.ms <= DAY;
-    let c = lastClose, drift = 0, vreg = 0;
-    for (let i = count - 1; i >= 0; i--) {
-      while (skip && isWeekend(t)) t = prevTime(t, iv);
-      drift = drift * 0.985 + gauss(rnd) * 0.02;
-      vreg = vreg * 0.97 + gauss(rnd) * 0.08;
-      const sig = sigBar * Math.exp(vreg);
-      const r = gauss(rnd) * sig + drift * sig * 0.6;
-      const o = c / Math.exp(r);
-      const hi = Math.max(o, c) * Math.exp(Math.abs(gauss(rnd)) * sig * 0.45);
-      const lo = Math.min(o, c) * Math.exp(-Math.abs(gauss(rnd)) * sig * 0.45);
-      const v = bv * Math.exp(gauss(rnd) * 0.35) * (1 + Math.min(3, Math.abs(r) / (sig || 1)) * 0.4);
-      out[i] = { t, o, h: hi, l: lo, c, v };
-      c = o * Math.exp(gauss(rnd) * sig * 0.05);
-      t = prevTime(t, iv);
-    }
-    return out;
-  }
-  getBars(sym, ivId, endTime) {
-    const iv = intervalById(ivId);
-    const s = this.st(sym);
-    const key = sym.id + '|' + ivId;
-    if (!endTime) {
-      let c = this.cache.get(key);
-      if (!c) {
-        const n = iv.id === '1M' ? 240 : iv.id === '1w' ? 800 : 1500;
-        c = this.generate(sym, iv, s.price, Date.now(), n, 'h');
-        this.cache.set(key, c);
-      }
-      return c.slice();
-    }
-    const first = endTime;
-    const limit = iv.ms >= 7 * DAY ? 0 : 1000;
-    if (!limit) return [];
-    const cache = this.cache.get(key);
-    const firstBar = cache && cache.find((b) => b.t === first);
-    const anchor = firstBar ? firstBar.o : s.price;
-    let et = prevTime(first, iv);
-    const older = this.generate(sym, iv, anchor, et, limit, 'p' + first);
-    if (cache && cache[0] && cache[0].t === first) cache.unshift(...older);
-    return older;
-  }
-  tick() {
-    const now = Date.now();
-    for (const s of this.state.values()) {
-      if (!this.isOpen(s.sym, now)) continue;
-      const sig = s.sym.vol * Math.sqrt(1 / (252 * 6.5 * 3600)) * 1.6;
-      const r = gauss(s.rnd) * sig;
-      s.price *= Math.exp(r);
-      const vol = this.baseVol(s.sym) / 23400 * Math.exp(gauss(s.rnd) * 0.6);
-      for (const [key, c] of this.cache) {
-        if (!key.startsWith(s.sym.id + '|')) continue;
-        const iv = intervalById(key.split('|')[1]);
-        this.updateSeries(c, iv, s.price, vol, now);
-      }
-      this.hub.setQuote(s.sym.id, this.quoteOf(s));
-    }
-    for (const sub of this.subs.values()) {
-      const c = this.cache.get(sub.key);
-      if (c && c.length) { const b = { ...c[c.length - 1] }; for (const f of sub.cbs) f(b); }
-    }
-  }
-  updateSeries(c, iv, price, vol, now) {
-    const t = alignTime(now, iv);
-    const last = c[c.length - 1];
-    if (!last) return;
-    if (t > last.t) c.push({ t, o: last.c, h: Math.max(last.c, price), l: Math.min(last.c, price), c: price, v: vol });
-    else { last.c = price; if (price > last.h) last.h = price; if (price < last.l) last.l = price; last.v += vol; }
-    if (c.length > 6000) c.splice(0, c.length - 6000);
-  }
-  quoteOf(s) {
-    const d = s.daily[s.daily.length - 1];
-    return { last: s.price, prev: s.prev, chg: s.price - s.prev, chgPct: (s.price / s.prev - 1) * 100, open: d.o, high: d.h, low: d.l, vol: d.v, time: Date.now(), live: false, open_: this.isOpen(s.sym) };
-  }
-  subscribe(sym, ivId, cb) {
-    this.st(sym);
-    const key = sym.id + '|' + ivId;
-    let sub = this.subs.get(key);
-    if (!sub) { sub = { key, cbs: new Set() }; this.subs.set(key, sub); }
-    sub.cbs.add(cb);
-    return () => { sub.cbs.delete(cb); if (!sub.cbs.size) this.subs.delete(key); };
-  }
-}
-
-/* ------------------------------ Hub ------------------------------ */
+/* ------------------------------------------------------------------ hub */
 export class DataHub extends Emitter {
   constructor() {
     super();
-    this.binance = new Binance(this);
-    this.sim = new SimMarket(this);
     this.quotes = new Map();
-    this.binanceDown = false;
-    this.tickerStarted = false;
+    this.bws = new BinanceWS(this);
+    this.interest = () => new Set();
+    this.allQuotes = false;
+    this.ready = false;
   }
-  isLive(sym) { return sym.feed === 'binance' && !this.binanceDown; }
+  isLive() { return true; }
+  adapter(sym) { return ADAPTERS[sym.exchange]; }
+  hasHistory(sym) { return !this.adapter(sym)?.noHistory; }
   async getBars(sym, ivId, endTime) {
-    if (this.isLive(sym)) {
-      try {
-        return await this.binance.klines(sym.symbol, ivId, endTime);
-      } catch (e) {
-        console.warn('Binance unavailable, falling back to simulator', e);
-        this.binanceDown = true;
-        this.emit('status', { live: false });
-      }
-    }
-    return this.sim.getBars(sym, ivId, endTime);
+    const ad = this.adapter(sym); if (!ad) throw new Error('Unknown exchange');
+    const iv = intervalById(ivId);
+    const { nat, agg } = nativeFor(ad, ivId);
+    let bars = await ad.klines(sym, nat, endTime);
+    if (agg) bars = aggregate(bars, iv);
+    if (endTime) bars = bars.filter((b) => b.t < endTime);
+    return bars;
   }
   subscribeBars(sym, ivId, cb) {
-    if (this.isLive(sym)) {
-      return this.binance.sub(`${sym.symbol.toLowerCase()}@kline_${ivId}`, (bar) => {
-        cb(bar);
-        const q = this.quotes.get(sym.id);
-        if (q) { q.last = bar.c; q.chg = q.last - q.prev; q.chgPct = (q.last / q.prev - 1) * 100; this.emit('quote', sym.id, q); }
-      });
+    const ad = this.adapter(sym); if (!ad) return () => {};
+    const iv = intervalById(ivId);
+    const touchQuote = (bar) => {
+      const q = this.quotes.get(sym.id);
+      if (q && bar.c !== q.last) { q.last = bar.c; q.chg = q.last - q.prev; q.chgPct = q.prev ? (q.last / q.prev - 1) * 100 : 0; this.emit('quote', sym.id, q); }
+    };
+    if (ad.stream) {
+      return this.bws.sub(`${sym.native.toLowerCase()}@kline_${ivId}`, (bar) => { cb(bar); touchQuote(bar); });
     }
-    return this.sim.subscribe(sym, ivId, cb);
+    // polled exchanges: refresh the latest candles every few seconds
+    const { nat, agg } = nativeFor(ad, ivId);
+    let stopped = false, timer = null, inflight = false;
+    const tick = async () => {
+      if (stopped) return;
+      if (document.visibilityState !== 'hidden' && !inflight) {
+        inflight = true;
+        try {
+          const since = alignTime(Date.now(), iv) - iv.ms;
+          let bars = await ad.latest(sym, nat, 100, since);
+          if (agg) bars = aggregate(bars.filter((b) => b.t >= since), iv);
+          for (const b of bars.slice(-2)) cb(b);
+          if (bars.length) touchQuote(bars[bars.length - 1]);
+        } catch { /* transient */ }
+        inflight = false;
+      }
+      timer = setTimeout(tick, sym.exchange === 'KRAKEN' ? 5000 : 3000);
+    };
+    timer = setTimeout(tick, 1500);
+    return () => { stopped = true; clearTimeout(timer); };
   }
   setQuote(id, q) { this.quotes.set(id, q); this.emit('quote', id, q); }
   quote(id) { return this.quotes.get(id); }
-  // Start streaming quotes for all symbols (watchlist, alerts, screener, paper trading)
-  async startQuotes() {
-    if (this.tickerStarted) return; this.tickerStarted = true;
-    for (const s of SYMBOLS) if (s.feed !== 'binance') this.sim.st(s);
-    this.sim.tick();
-    const crypto = SYMBOLS.filter((s) => s.feed === 'binance');
-    const bySym = new Map(crypto.map((s) => [s.symbol, s]));
-    const apply = (arr) => {
-      for (const x of arr) {
-        const s = bySym.get(x.s); if (!s) continue;
-        const last = +x.c, open = +x.o;
-        this.setQuote(s.id, { last, prev: open, chg: last - open, chgPct: open ? (last / open - 1) * 100 : 0, open, high: +x.h, low: +x.l, vol: +x.v, qvol: +x.q, time: Date.now(), live: true, open_: true });
-      }
-    };
-    try {
-      const d = await this.binance.tickers(crypto.map((s) => s.symbol));
-      apply(d.map((x) => ({ s: x.symbol, c: x.lastPrice, o: x.openPrice, h: x.highPrice, l: x.lowPrice, v: x.volume, q: x.quoteVolume })));
-      this.binance.sub('!miniTicker@arr', apply);
-      this.emit('status', { live: true });
-    } catch (e) {
-      console.warn('Binance tickers unavailable; crypto switched to simulator', e);
-      this.binanceDown = true;
-      for (const s of crypto) this.sim.st(s);
-      this.emit('status', { live: false });
+
+  // Load every exchange's spot USDT/USD pairs (and a snapshot of their 24h stats)
+  async loadUniverse() {
+    const results = await Promise.allSettled(Object.entries(ADAPTERS).map(async ([ex, ad]) => [ex, await ad.universe()]));
+    const syms = [], failed = [];
+    for (const r of results) {
+      if (r.status !== 'fulfilled') { failed.push(r.reason?.message); continue; }
+      const [, { syms: s, quotes }] = r.value;
+      syms.push(...s);
+      for (const [id, q] of quotes) this.quotes.set(id, q);
     }
+    if (syms.length) {
+      // keep exchanges that failed this time at their cached entries
+      const ok = new Set(syms.map((s) => s.exchange));
+      for (const s of SYMBOLS) if (!ok.has(s.exchange)) syms.push(s);
+      setUniverse(syms); saveUniverseCache();
+    }
+    this.ready = true;
+    this.emit('universe', { count: SYMBOLS.length, failed });
+    for (const [id, q] of this.quotes) this.emit('quote', id, q);
+    return failed;
+  }
+  async loadNames() {
+    try { const c = JSON.parse(localStorage.getItem('ta_coinnames') || 'null'); if (c && Date.now() - c.t < 7 * DAY) return; } catch { /* ignore */ }
+    try {
+      const d = await getJSON('https://api.exchange.coinbase.com/currencies', 20000);
+      const map = {}; for (const c of d) if (c.details?.type === 'crypto' && c.name) map[c.id] = c.name;
+      localStorage.setItem('ta_coinnames', JSON.stringify({ t: Date.now(), map }));
+      setCoinNames(map); this.emit('universe', { count: SYMBOLS.length, names: true });
+    } catch { /* names are cosmetic */ }
+  }
+  // Refresh 24h quotes: Binance streams; the others are polled for exchanges in use
+  async startQuotes() {
+    if (this.started) return; this.started = true;
+    await this.loadUniverse();
+    this.loadNames();
+    this.bws.sub('!miniTicker@arr', (arr) => {
+      for (const x of arr) {
+        const s = findSymbol('BINANCE:' + x.s); if (!s) continue;
+        this.setQuote(s.id, quoteOf(+x.c, +x.o, +x.h, +x.l, +x.v, +x.q));
+      }
+    });
+    const pollOthers = async () => {
+      if (document.visibilityState !== 'hidden') {
+        const want = this.interest();
+        for (const ex of ['COINBASE', 'OKX', 'BITGET', 'KRAKEN']) {
+          if (!this.allQuotes && ![...want].some((id) => id.startsWith(ex + ':'))) continue;
+          try { const { quotes } = await ADAPTERS[ex].universe(); for (const [id, q] of quotes) if (want.has(id) || this.allQuotes) this.setQuote(id, q); else this.quotes.set(id, q); } catch { /* transient */ }
+        }
+      }
+      setTimeout(pollOthers, 20000);
+    };
+    setTimeout(pollOthers, 20000);
   }
 }
 
 export const hub = new DataHub();
+export { EXCHANGES };

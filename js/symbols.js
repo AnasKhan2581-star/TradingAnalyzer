@@ -1,94 +1,137 @@
-import { el } from './util.js';
-// Symbol universe. Crypto uses live Binance market data; the rest use a
-// deterministic market simulator (clearly labelled "SIM" in the UI).
-const C = (s, name, base, vol = 0.7) => ({ symbol: s + 'USDT', base: s, exchange: 'BINANCE', name: `${name} / TetherUS`, type: 'crypto', feed: 'binance', price: base, vol });
-const S = (s, name, price, vol = 0.3, exchange = 'NASDAQ') => ({ symbol: s, exchange, name, type: 'stock', feed: 'sim', price, vol });
-const I = (s, name, price, vol = 0.18, exchange = 'INDEX') => ({ symbol: s, exchange, name, type: 'index', feed: 'sim', price, vol });
-const F = (s, name, price, vol = 0.08) => ({ symbol: s, exchange: 'FX', name, type: 'forex', feed: 'sim', price, vol });
-const M = (s, name, price, vol = 0.25, exchange = 'COMEX') => ({ symbol: s, exchange, name, type: 'futures', feed: 'sim', price, vol });
-const B = (s, name, price, vol = 0.2) => ({ symbol: s, exchange: 'TVC', name, type: 'bond', feed: 'sim', price, vol });
+// Crypto symbol universe across the five supported spot exchanges. The full list is loaded live
+// from each exchange (see datafeed.js); a cached copy (or a small seed) is used until it arrives.
+import { el, hashStr } from './util.js';
 
-export const SYMBOLS = [
-  C('BTC', 'Bitcoin', 60000), C('ETH', 'Ethereum', 1700), C('BNB', 'BNB', 550), C('SOL', 'Solana', 70),
-  C('XRP', 'XRP', 0.94), C('ADA', 'Cardano', 0.146), C('DOGE', 'Dogecoin', 0.056), C('AVAX', 'Avalanche', 6.6),
-  C('DOT', 'Polkadot', 0.66), C('LINK', 'Chainlink', 9), C('LTC', 'Litecoin', 42), C('TRX', 'TRON', 0.3),
-  C('BCH', 'Bitcoin Cash', 204), C('UNI', 'Uniswap', 4.7), C('ATOM', 'Cosmos', 1.24), C('NEAR', 'NEAR Protocol', 3),
-  C('APT', 'Aptos', 0.37), C('ARB', 'Arbitrum', 0.11), C('OP', 'Optimism', 0.069), C('SUI', 'Sui', 0.66),
-  C('PEPE', 'Pepe', 0.0000035), C('SHIB', 'Shiba Inu', 0.0000036), C('FIL', 'Filecoin', 0.55), C('XLM', 'Stellar', 0.128),
-  C('AAVE', 'Aave', 95), C('INJ', 'Injective', 6), C('ETC', 'Ethereum Classic', 5.85), C('TON', 'Toncoin', 1.6),
-  S('AAPL', 'Apple Inc.', 232, 0.25), S('MSFT', 'Microsoft Corporation', 425, 0.24), S('NVDA', 'NVIDIA Corporation', 142, 0.5),
-  S('AMZN', 'Amazon.com, Inc.', 205, 0.32), S('GOOGL', 'Alphabet Inc. Class A', 176, 0.3), S('META', 'Meta Platforms, Inc.', 585, 0.38),
-  S('TSLA', 'Tesla, Inc.', 340, 0.6), S('NFLX', 'Netflix, Inc.', 890, 0.36), S('AMD', 'Advanced Micro Devices', 138, 0.5),
-  S('INTC', 'Intel Corporation', 23, 0.45), S('ORCL', 'Oracle Corporation', 185, 0.3, 'NYSE'), S('CRM', 'Salesforce, Inc.', 335, 0.33, 'NYSE'),
-  S('ADBE', 'Adobe Inc.', 510, 0.32), S('PYPL', 'PayPal Holdings, Inc.', 86, 0.38), S('UBER', 'Uber Technologies', 70, 0.42, 'NYSE'),
-  S('COIN', 'Coinbase Global, Inc.', 295, 0.75), S('PLTR', 'Palantir Technologies', 64, 0.65), S('JPM', 'JPMorgan Chase & Co.', 245, 0.22, 'NYSE'),
-  S('V', 'Visa Inc.', 312, 0.18, 'NYSE'), S('MA', 'Mastercard Incorporated', 525, 0.19, 'NYSE'), S('BAC', 'Bank of America Corp', 46, 0.27, 'NYSE'),
-  S('WMT', 'Walmart Inc.', 91, 0.18, 'NYSE'), S('DIS', 'The Walt Disney Company', 115, 0.28, 'NYSE'), S('KO', 'The Coca-Cola Company', 63, 0.14, 'NYSE'),
-  S('PEP', 'PepsiCo, Inc.', 155, 0.15), S('NKE', 'NIKE, Inc.', 76, 0.33, 'NYSE'), S('JNJ', 'Johnson & Johnson', 152, 0.15, 'NYSE'),
-  S('XOM', 'Exxon Mobil Corporation', 121, 0.24, 'NYSE'), S('BABA', 'Alibaba Group Holding', 86, 0.45, 'NYSE'), S('BRK.B', 'Berkshire Hathaway Inc.', 472, 0.16, 'NYSE'),
-  I('SPX', 'S&P 500 Index', 6010, 0.16, 'SP'), I('NDX', 'Nasdaq 100 Index', 21100, 0.2, 'NASDAQ'), I('DJI', 'Dow Jones Industrial Average', 44200, 0.14, 'DJ'),
-  I('RUT', 'Russell 2000 Index', 2420, 0.22, 'TVC'), I('VIX', 'CBOE Volatility Index', 15.5, 0.9, 'CBOE'), I('DAX', 'DAX Index', 19800, 0.17, 'XETR'),
-  I('UKX', 'FTSE 100 Index', 8250, 0.14, 'FTSE'), I('NI225', 'Nikkei 225', 38600, 0.2, 'TVC'), I('HSI', 'Hang Seng Index', 19600, 0.25, 'HSI'),
-  F('EURUSD', 'Euro / U.S. Dollar', 1.0520), F('GBPUSD', 'British Pound / U.S. Dollar', 1.2650), F('USDJPY', 'U.S. Dollar / Japanese Yen', 154.20, 0.1),
-  F('USDCHF', 'U.S. Dollar / Swiss Franc', 0.8840), F('AUDUSD', 'Australian Dollar / U.S. Dollar', 0.6510, 0.1), F('USDCAD', 'U.S. Dollar / Canadian Dollar', 1.3980),
-  F('NZDUSD', 'New Zealand Dollar / U.S. Dollar', 0.5850, 0.1), F('EURGBP', 'Euro / British Pound', 0.8320, 0.06), F('EURJPY', 'Euro / Japanese Yen', 161.50, 0.1),
-  F('GBPJPY', 'British Pound / Japanese Yen', 194.80, 0.11), F('DXY', 'U.S. Dollar Index', 106.5, 0.07),
-  M('XAUUSD', 'Gold Spot / U.S. Dollar', 2650, 0.15, 'OANDA'), M('XAGUSD', 'Silver Spot / U.S. Dollar', 31, 0.28, 'OANDA'),
-  M('USOIL', 'Crude Oil WTI', 69.5, 0.35, 'NYMEX'), M('UKOIL', 'Brent Crude Oil', 73.2, 0.33, 'ICE'), M('NATGAS', 'Natural Gas', 3.3, 0.6, 'NYMEX'),
-  M('COPPER', 'Copper Futures', 4.1, 0.25), M('ES1!', 'E-mini S&P 500 Futures', 6020, 0.16, 'CME'), M('NQ1!', 'E-mini Nasdaq 100 Futures', 21150, 0.2, 'CME'),
-  B('US10Y', 'US 10 Year Treasury Yield', 4.32, 0.25), B('US02Y', 'US 2 Year Treasury Yield', 4.22, 0.25),
+export const EXCHANGES = {
+  BINANCE: { id: 'BINANCE', name: 'Binance', short: 'BIN', color: '#F0B90B' },
+  COINBASE: { id: 'COINBASE', name: 'Coinbase', short: 'CB', color: '#0052FF' },
+  OKX: { id: 'OKX', name: 'OKX', short: 'OKX', color: '#8C8C8C' },
+  BITGET: { id: 'BITGET', name: 'Bitget', short: 'BG', color: '#00C2D1' },
+  KRAKEN: { id: 'KRAKEN', name: 'Kraken', short: 'KRK', color: '#7132F5' },
+};
+export const EXCHANGE_IDS = Object.keys(EXCHANGES);
+
+// Filter tabs used by search / screener / hotlists (kept under the old name for callers)
+export const TYPES = [{ id: 'all', label: 'All' }, ...EXCHANGE_IDS.map((id) => ({ id, label: EXCHANGES[id].name }))];
+export const matchesFilter = (s, f) => !f || f === 'all' || s.exchange === f;
+
+const QUOTE_NAMES = { USDT: 'TetherUS', USD: 'U.S. Dollar', USDC: 'USD Coin' };
+const NAMES = {
+  BTC: 'Bitcoin', ETH: 'Ethereum', BNB: 'BNB', SOL: 'Solana', XRP: 'XRP', ADA: 'Cardano', DOGE: 'Dogecoin', TRX: 'TRON', AVAX: 'Avalanche',
+  LINK: 'Chainlink', DOT: 'Polkadot', LTC: 'Litecoin', BCH: 'Bitcoin Cash', TON: 'Toncoin', SHIB: 'Shiba Inu', PEPE: 'Pepe', SUI: 'Sui',
+  APT: 'Aptos', ARB: 'Arbitrum', OP: 'Optimism', NEAR: 'NEAR Protocol', UNI: 'Uniswap', ATOM: 'Cosmos', FIL: 'Filecoin', XLM: 'Stellar',
+  AAVE: 'Aave', INJ: 'Injective', ETC: 'Ethereum Classic', HBAR: 'Hedera', ICP: 'Internet Computer', VET: 'VeChain', ALGO: 'Algorand',
+  MKR: 'Maker', RNDR: 'Render', RENDER: 'Render', IMX: 'Immutable', STX: 'Stacks', GRT: 'The Graph', SAND: 'The Sandbox', MANA: 'Decentraland',
+  AXS: 'Axie Infinity', CRV: 'Curve DAO', LDO: 'Lido DAO', FET: 'Fetch.ai', TAO: 'Bittensor', WIF: 'dogwifhat', BONK: 'Bonk', FLOKI: 'FLOKI',
+  SEI: 'Sei', TIA: 'Celestia', JUP: 'Jupiter', PYTH: 'Pyth Network', ENA: 'Ethena', ONDO: 'Ondo', WLD: 'Worldcoin', POL: 'Polygon',
+  MATIC: 'Polygon', KAS: 'Kaspa', XMR: 'Monero', ZEC: 'Zcash', DASH: 'Dash', EOS: 'EOS', XTZ: 'Tezos', THETA: 'Theta Network', EGLD: 'MultiversX',
+  FTM: 'Fantom', S: 'Sonic', HYPE: 'Hyperliquid', TRUMP: 'Official Trump', USDC: 'USD Coin', FDUSD: 'First Digital USD', DAI: 'Dai',
+  STRK: 'Starknet', JTO: 'Jito', RUNE: 'THORChain', GALA: 'Gala', APE: 'ApeCoin', CHZ: 'Chiliz', SNX: 'Synthetix', COMP: 'Compound', '1INCH': '1inch',
+  KSM: 'Kusama', QNT: 'Quant', ENS: 'Ethereum Name Service', BLUR: 'Blur', DYDX: 'dYdX', GMX: 'GMX', PENDLE: 'Pendle', ORDI: 'ORDI', NOT: 'Notcoin',
+  BOME: 'BOOK OF MEME', PENGU: 'Pudgy Penguins', VIRTUAL: 'Virtuals Protocol', AERO: 'Aerodrome', XDC: 'XDC Network', IOTA: 'IOTA', NEO: 'NEO',
+};
+let extraNames = {};
+try { extraNames = JSON.parse(localStorage.getItem('ta_coinnames') || '{}').map || {}; } catch { /* ignore */ }
+export function setCoinNames(map) { extraNames = map || {}; for (const s of SYMBOLS) s.name = displayName(s.base, s.quote); }
+export const coinName = (base) => NAMES[base] || extraNames[base] || base;
+const displayName = (base, quote) => `${coinName(base)} / ${QUOTE_NAMES[quote] || quote}`;
+
+export function makeSymbol(exchange, base, quote, native, vol = 0, price = 0) {
+  const symbol = base + quote;
+  return { id: `${exchange}:${symbol}`, exchange, symbol, base, quote, native, name: displayName(base, quote), type: 'crypto', feed: exchange, vol, price };
+}
+
+// Minimal seed so saved layouts and the default watchlist resolve before the live list arrives
+const SEED = [
+  ...['BTC', 'ETH', 'BNB', 'SOL', 'XRP', 'DOGE', 'ADA', 'TRX', 'AVAX', 'LINK', 'DOT', 'LTC', 'BCH', 'TON', 'SUI', 'PEPE', 'SHIB', 'NEAR', 'APT', 'ARB', 'OP', 'UNI', 'ATOM', 'AAVE', 'INJ', 'FIL', 'XLM', 'ETC'].map((b) => makeSymbol('BINANCE', b, 'USDT', b + 'USDT')),
+  ...['BTC', 'ETH', 'SOL', 'XRP', 'DOGE'].map((b) => makeSymbol('COINBASE', b, 'USD', `${b}-USD`)),
+  ...['BTC', 'ETH', 'SOL'].map((b) => makeSymbol('OKX', b, 'USDT', `${b}-USDT`)),
+  ...['BTC', 'ETH', 'SOL'].map((b) => makeSymbol('BITGET', b, 'USDT', `${b}USDT`)),
+  makeSymbol('KRAKEN', 'BTC', 'USD', 'XXBTZUSD'), makeSymbol('KRAKEN', 'ETH', 'USD', 'XETHZUSD'), makeSymbol('KRAKEN', 'SOL', 'USD', 'SOLUSD'),
 ];
 
-for (const s of SYMBOLS) s.id = `${s.exchange}:${s.symbol}`;
+export const SYMBOLS = [];
+const byId = new Map();
+const CACHE_KEY = 'ta_universe_v1';
 
-export const TYPES = [
-  { id: 'all', label: 'All' }, { id: 'stock', label: 'Stocks' }, { id: 'crypto', label: 'Crypto' }, { id: 'forex', label: 'Forex' },
-  { id: 'index', label: 'Indices' }, { id: 'futures', label: 'Futures' }, { id: 'bond', label: 'Bonds' },
-];
+export function setUniverse(list) {
+  // keep any symbol currently referenced but missing from the new list (e.g. a delisting) to avoid breakage
+  const next = new Map(list.map((s) => [s.id, s]));
+  for (const s of SYMBOLS) if (!next.has(s.id) && s.keep) next.set(s.id, s);
+  const all = [...next.values()].sort((a, b) => (b.vol || 0) - (a.vol || 0));
+  SYMBOLS.length = 0; SYMBOLS.push(...all);
+  byId.clear(); for (const s of SYMBOLS) byId.set(s.id, s);
+  venues.clear();
+  for (const s of SYMBOLS) { let v = venues.get(s.base); if (!v) venues.set(s.base, v = new Set()); v.add(s.exchange); }
+}
+const venues = new Map();
+// true when the coin trades on at least `n` of the supported exchanges
+export const multiVenue = (s, n = 2) => (venues.get(s.base)?.size || 0) >= n;
+export function saveUniverseCache() {
+  try { localStorage.setItem(CACHE_KEY, JSON.stringify({ t: Date.now(), l: SYMBOLS.map((s) => [s.exchange, s.base, s.quote, s.native, Math.round(s.vol || 0), s.price || 0]) })); } catch { /* quota */ }
+}
+(function init() {
+  let list = SEED;
+  try {
+    const c = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
+    if (c && c.l && c.l.length > 50) list = c.l.map(([ex, b, q, n, v, p]) => makeSymbol(ex, b, q, n, v, p));
+  } catch { /* ignore */ }
+  setUniverse(list);
+})();
+
+const LEGACY_EX = new Set(['NASDAQ', 'NYSE', 'SP', 'DJ', 'CBOE', 'XETR', 'FTSE', 'TVC', 'HSI', 'INDEX', 'FX', 'OANDA', 'NYMEX', 'ICE', 'COMEX', 'CME']);
+export const isLegacyId = (id) => typeof id === 'string' && LEGACY_EX.has(id.split(':')[0]);
 
 export function findSymbol(q) {
   if (!q) return null;
-  const u = q.toUpperCase();
-  return SYMBOLS.find((s) => s.id === u) || SYMBOLS.find((s) => s.symbol === u) || SYMBOLS.find((s) => s.symbol === u + 'USDT') || null;
+  const s = byId.get(q) || byId.get(String(q).toUpperCase());
+  if (s) return s;
+  const u = String(q).toUpperCase().replace(/^.*:/, '').replace(/[-/]/g, '');
+  return SYMBOLS.find((x) => x.symbol === u && x.exchange === 'BINANCE') || SYMBOLS.find((x) => x.symbol === u) || SYMBOLS.find((x) => x.symbol === u + 'USDT') || SYMBOLS.find((x) => x.base === u) || null;
 }
 
-export function searchSymbols(q, type = 'all') {
-  const u = (q || '').trim().toUpperCase();
-  let list = SYMBOLS.filter((s) => type === 'all' || s.type === type);
-  if (!u) return list;
+export function searchSymbols(q, filter = 'all', limit = 200) {
+  const u = (q || '').trim().toUpperCase().replace(/[-/ ]/g, '');
+  const list = SYMBOLS.filter((s) => matchesFilter(s, filter));
+  if (!u) return list.slice(0, limit);
   const scored = [];
   for (const s of list) {
     let sc = -1;
-    if (s.symbol === u || s.base === u) sc = 0;
+    if (s.base === u || s.symbol === u) sc = 0;
     else if (s.symbol.startsWith(u)) sc = 1;
-    else if (s.symbol.includes(u)) sc = 2;
+    else if (s.base.includes(u)) sc = 2;
     else if (s.name.toUpperCase().includes(u)) sc = 3;
-    else if (s.exchange.includes(u)) sc = 4;
+    else if (EXCHANGES[s.exchange].name.toUpperCase().includes(u)) sc = 4;
     if (sc >= 0) scored.push([sc, s]);
   }
-  return scored.sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+  // equal scores keep volume order (SYMBOLS is pre-sorted by 24h volume)
+  return scored.sort((a, b) => a[0] - b[0]).slice(0, limit).map((x) => x[1]);
 }
 
 export function symbolPrecision(s, price) {
-  if (s.type === 'forex') return s.symbol.includes('JPY') || s.symbol === 'DXY' ? 3 : 5;
-  if (s.type === 'bond') return 3;
-  if (s.type === 'stock' || s.type === 'index' || s.type === 'futures') return price < 10 ? 3 : 2;
-  const a = Math.abs(price);
-  if (a >= 1000) return 2; if (a >= 10) return 3; if (a >= 1) return 4; if (a >= 0.01) return 5;
-  if (a >= 0.0001) return 7; return 8;
+  const a = Math.abs(price || s?.price || 0);
+  if (!a) return 2;
+  if (a >= 1000) return 2; if (a >= 10) return 3; if (a >= 1) return 4; if (a >= 0.1) return 5; if (a >= 0.01) return 5;
+  if (a >= 0.001) return 6; if (a >= 0.0001) return 7; return 8;
 }
 
-export const SYMBOL_COLORS = { crypto: '#f7931a', stock: '#2962ff', index: '#089981', forex: '#9c27b0', futures: '#ff9800', bond: '#00bcd4' };
+export const SYMBOL_COLORS = { crypto: '#f7931a' };
+const BADGE_COLORS = ['#F7931A', '#627EEA', '#26A17B', '#E84142', '#2A5ADA', '#9945FF', '#C2A633', '#00AAE4', '#E6007A', '#FF007A', '#8247E5', '#14B8A6'];
+const badgeColor = (base) => BADGE_COLORS[hashStr(base) % BADGE_COLORS.length];
 
-const COIN_ICONS = new Set(['BTC', 'ETH', 'BNB', 'SOL', 'XRP', 'ADA', 'DOGE', 'AVAX', 'DOT', 'LINK', 'LTC', 'TRX', 'BCH', 'UNI', 'ATOM', 'FIL', 'XLM', 'AAVE', 'ETC']);
-// Round symbol logo: real coin icon when available, otherwise a coloured letter badge.
+const COIN_ICONS = new Set('$PAC,0XBTC,1INCH,2GIVE,AAVE,ABT,ACT,ACTN,ADA,ADD,ADX,AE,AEON,AEUR,AGI,AGRS,AION,ALGO,AMB,AMP,AMPL,ANKR,ANT,APE,APEX,APPC,ARDR,ARG,ARK,ARN,ARNX,ARY,AST,ATLAS,ATM,ATOM,AUDR,AURY,AUTO,AVAX,AYWA,BAB,BAL,BAND,BAT,BAY,BCBC,BCC,BCD,BCH,BCIO,BCN,BCO,BCPT,BDL,BEAM,BELA,BIX,BLCN,BLK,BLOCK,BLZ,BNB,BNT,BNTY,BOOTY,BOS,BPT,BQ,BRD,BSD,BSV,BTC,BTCD,BTCH,BTCP,BTCZ,BTDX,BTG,BTM,BTS,BTT,BTX,BURST,BZE,CALL,CC,CDN,CDT,CENZ,CHAIN,CHAT,CHIPS,CHSB,CHZ,CIX,CLAM,CLOAK,CMM,CMT,CND,CNX,CNY,COB,COLX,COMP,COQUI,CRED,CRPT,CRV,CRW,CS,CTR,CTXC,CVC,D,DAI,DASH,DAT,DATA,DBC,DCN,DCR,DEEZ,DENT,DEW,DGB,DGD,DLT,DNT,DOCK,DOGE,DOT,DRGN,DROP,DTA,DTH,DTR,EBST,ECA,EDG,EDO,EDOGE,ELA,ELEC,ELF,ELIX,ELLA,EMB,EMC,EMC2,ENG,ENJ,ENTRP,EON,EOP,EOS,EQLI,EQUA,ETC,ETH,ETHOS,ETN,ETP,EUR,EVX,EXMO,EXP,FAIR,FCT,FIDA,FIL,FJC,FLDC,FLO,FLUX,FSN,FTC,FUEL,FUN,GAME,GAS,GBP,GBX,GBYTE,GENERIC,GIN,GLXT,GMR,GMT,GNO,GNT,GOLD,GRC,GRIN,GRS,GRT,GSC,GTO,GUP,GUSD,GVT,GXS,GZR,HIGHT,HNS,HODL,HOT,HPB,HSR,HT,HTML,HUC,HUSD,HUSH,ICN,ICP,ICX,IGNIS,ILK,INK,INS,ION,IOP,IOST,IOTX,IQ,ITC,JNT,JPY,KCS,KIN,KLOWN,KMD,KNC,KRB,KSM,LBC,LEND,LEO,LINK,LKK,LOOM,LPT,LRC,LSK,LTC,LUN,MAID,MANA,MATIC,MAX,MCAP,MCO,MDA,MDS,MED,MEETONE,MFT,MIOTA,MITH,MKR,MLN,MNX,MNZ,MOAC,MOD,MONA,MSR,MTH,MTL,MUSIC,MZC,NANO,NAS,NAV,NCASH,NDZ,NEBL,NEO,NEOS,NEU,NEXO,NGC,NIO,NKN,NLC2,NLG,NMC,NMR,NPXS,NTBC,NULS,NXS,NXT,OAX,OK,OMG,OMNI,ONE,ONG,ONT,OOT,OST,OX,OXT,OXY,PART,PASC,PASL,PAX,PAXG,PAY,PAYX,PINK,PIRL,PIVX,PLR,POA,POE,POLIS,POLY,POT,POWR,PPC,PPP,PPT,PRE,PRL,PUNGO,PURA,QASH,QIWI,QLC,QNT,QRL,QSP,QTUM,R,RADS,RAP,RAY,RCN,RDD,RDN,REN,REP,REPV2,REQ,RHOC,RIC,RISE,RLC,RPX,RUB,RVN,RYO,SAFE,SAFEMOON,SAI,SALT,SAN,SAND,SBD,SBERBANK,SC,SER,SHIFT,SIB,SIN,SKL,SKY,SLR,SLS,SMART,SNGLS,SNM,SNT,SNX,SOC,SOL,SPACEHBIT,SPANK,SPHTX,SRN,STAK,START,STEEM,STORJ,STORM,STOX,STQ,STRAT,STX,SUB,SUMO,SUSHI,SYS,TAAS,TAU,TBX,TEL,TEN,TERN,TGCH,THETA,TIX,TKN,TKS,TNB,TNC,TNT,TOMO,TPAY,TRIG,TRTL,TRX,TUSD,TZC,UBQ,UMA,UNI,UNITY,USD,USDC,USDT,UTK,VERI,VET,VIA,VIB,VIBE,VIVO,VRC,VRSC,VTC,VTHO,WABI,WAN,WAVES,WAX,WBTC,WGR,WICC,WINGS,WPR,WTC,X,XAS,XBC,XBP,XBY,XCP,XDN,XEM,XIN,XLM,XMCC,XMG,XMO,XMR,XMY,XP,XPA,XPM,XPR,XRP,XSG,XTZ,XUC,XVC,XVG,XZC,YFI,YOYOW,ZCL,ZEC,ZEL,ZEN,ZEST,ZIL,ZILLA,ZRX'.split(','));
+
+// Round coin logo (CC0 cryptocurrency-icons) with a coloured letter-badge fallback.
 export function symbolLogo(s, cls = '') {
-  const badge = () => el('span', { class: 'sym-badge ' + cls, style: { background: SYMBOL_COLORS[s.type] } }, (s.base || s.symbol)[0]);
-  if (s.type === 'crypto' && COIN_ICONS.has(s.base)) {
-    const img = el('img', { class: 'sym-badge coin ' + cls, src: `img/coins/${s.base.toLowerCase()}.svg`, alt: '' });
+  const base = s.base || s.symbol;
+  const badge = () => el('span', { class: 'sym-badge ' + cls, style: { background: badgeColor(base) } }, base.replace(/^[0-9]+/, '')[0] || base[0]);
+  const icon = base === 'MATIC' || base === 'POL' ? 'MATIC' : base;
+  if (COIN_ICONS.has(icon)) {
+    const img = el('img', { class: 'sym-badge coin ' + cls, src: `img/coins/${icon.toLowerCase()}.svg`, alt: '', loading: 'lazy' });
     img.addEventListener('error', () => img.replaceWith(badge()));
     return img;
   }
   return badge();
 }
-export function quoteCurrency(s) { return s.type === 'crypto' ? 'USDT' : s.type === 'forex' ? s.symbol.slice(3) || 'USD' : s.type === 'bond' ? '%' : 'USD'; }
+export const quoteCurrency = (s) => s.quote || 'USDT';
+export const exchangeName = (s) => EXCHANGES[s.exchange]?.name || s.exchange;
