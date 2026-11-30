@@ -13,6 +13,9 @@ import { Bottom } from './bottom.js';
 import { cloud } from './cloud.js';
 import * as Account from './account.js';
 
+// keyboard shortcuts shown next to drawing tools in menus and tooltips
+const TOOL_KEYS = { trendline: 'Alt+T', hline: 'Alt+H', hray: 'Alt+J', vline: 'Alt+V', crossline: 'Alt+C', fibretrace: 'Alt+F', brush: 'Alt+B', rect: 'Alt+X', path: 'Alt+P', ellipse: 'Alt+E', note: 'Alt+N', measure: 'Alt+M', zoom: 'Alt+Z', long: 'Alt+Shift+L', short: 'Alt+Shift+S', text: 'Alt+Shift+T', channel: 'Alt+Shift+C', fibext: 'Alt+Shift+F', pricerange: 'Alt+Shift+R', datepricerange: 'Alt+Shift+D', pitchfork: 'Alt+Shift+P', arrow: 'Alt+Shift+A', xabcd: 'Alt+Shift+X', cross: '', dot: '', arrowCursor: '' };
+const tip = (id, name) => (TOOL_KEYS[id] ? `${name} (${TOOL_KEYS[id]})` : name);
 const COMPARE_COLORS = ['#FF9800', '#E91E63', '#00BCD4', '#9C27B0', '#4CAF50', '#795548'];
 const LAYOUTS = [
   { id: '1', name: '1 chart', n: 1 }, { id: '2v', name: '2 charts — vertical split', n: 2 }, { id: '2h', name: '2 charts — horizontal split', n: 2 },
@@ -522,7 +525,7 @@ class App extends Emitter {
       { label: 'Fullscreen', icon: 'fullscreen', onClick: () => this.toggleFullscreen() },
       { divider: true },
       { label: 'Save / export', icon: 'save', onClick: () => this.saveMenu($('#btnType')) },
-      { label: 'Keyboard shortcuts', icon: 'code', onClick: () => D.shortcutsDialog() },
+      { label: 'Keyboard shortcuts', icon: 'code', shortcut: '?', onClick: () => D.shortcutsDialog() },
       { divider: true },
       cloud.user ? { label: `Account (${cloud.user.name})`, icon: 'user', onClick: () => Account.menu(this, $('#btnAccount')) } : { label: 'Sign in with Google', icon: 'user', onClick: () => Account.signInDialog(this) },
     ];
@@ -548,8 +551,8 @@ class App extends Emitter {
     emo.dataset.tool = 'emoji';
     bar.append(emo, el('div', { class: 'lt-sep' }));
     const simple = (id, icon, title, fn) => { const b = el('button', { class: 'lt-btn', title, html: I[icon], dataset: { k: id } }); b.addEventListener('click', () => fn(b)); bar.append(b); return b; };
-    simple('measure', 'ruler', 'Measure (Shift + Click)', () => this.setTool(this.tool === 'measure' ? null : 'measure'));
-    simple('zoom', 'zoomin', 'Zoom In', () => this.setTool(this.tool === 'zoom' ? null : 'zoom'));
+    simple('measure', 'ruler', 'Measure (Alt+M or Shift + Click)', () => this.setTool(this.tool === 'measure' ? null : 'measure'));
+    simple('zoom', 'zoomin', 'Zoom In (Alt+Z)', () => this.setTool(this.tool === 'zoom' ? null : 'zoom'));
     bar.append(el('div', { class: 'lt-sep' }));
     simple('magnet', 'magnet', 'Magnet Mode', (b) => menu(b, [
       { label: 'Weak Magnet', icon: 'magnet', checked: this.magnet === 1, onClick: () => this.setMagnet(this.magnet === 1 ? 0 : 1) },
@@ -570,7 +573,7 @@ class App extends Emitter {
   groupButton(gid, items, onPick, getCur, title) {
     const wrap = el('div', { class: 'lt-group' });
     const last = items.find((x) => x.id === this.lastTool[gid]) || items[0];
-    const main = el('button', { class: 'lt-btn', title: last.name, html: I[last.icon], dataset: { group: gid, tool: last.id } });
+    const main = el('button', { class: 'lt-btn', title: tip(last.id, last.name), html: I[last.icon], dataset: { group: gid, tool: last.id } });
     const arrow = el('button', { class: 'lt-arrow', title: title || 'More', html: I.chevronR });
     main.addEventListener('click', () => {
       const id = main.dataset.tool;
@@ -579,9 +582,9 @@ class App extends Emitter {
     arrow.addEventListener('click', () => {
       const cur = getCur();
       menu(arrow, [{ header: (title || 'Cursors').toUpperCase() }, ...items.map((it) => ({
-        label: it.name, icon: it.icon, checked: it.id === cur,
+        label: it.name, icon: it.icon, checked: it.id === cur, shortcut: TOOL_KEYS[it.id] || undefined,
         star: gid === 'cursor' ? null : this.favTools.includes(it.id), onStar: () => this.toggleFavTool(it.id),
-        onClick: () => { this.lastTool[gid] = it.id; main.dataset.tool = it.id; main.innerHTML = I[it.icon]; main.title = it.name; this.save(); onPick(it); },
+        onClick: () => { this.lastTool[gid] = it.id; main.dataset.tool = it.id; main.innerHTML = I[it.icon]; main.title = tip(it.id, it.name); this.save(); onPick(it); },
       }))], { side: 'right' });
     });
     wrap.append(main, arrow);
@@ -613,7 +616,7 @@ class App extends Emitter {
       w.chart.setTool(t);
       if (t === 'emoji') w.chart.lastStyles = { ...(w.chart.lastStyles || {}), emoji: { text: this.lastTool.emojiChar || '🚀' } };
     }
-    if (t) for (const g of TOOL_GROUPS) if (g.tools.includes(t)) { this.lastTool[g.id] = t; const m = $(`#lefttb [data-group="${g.id}"]`); if (m) { m.dataset.tool = t; m.innerHTML = I[TOOL_ICON[t]]; m.title = TOOLS[t].name; } }
+    if (t) for (const g of TOOL_GROUPS) if (g.tools.includes(t)) { this.lastTool[g.id] = t; const m = $(`#lefttb [data-group="${g.id}"]`); if (m) { m.dataset.tool = t; m.innerHTML = I[TOOL_ICON[t]]; m.title = tip(t, TOOLS[t].name); } }
     this.setToolUI(t); this.save();
     if (isMobile()) document.body.classList.remove('lt-open');
   }
@@ -683,10 +686,10 @@ class App extends Emitter {
     }
     const act = (icon, title, fn, cls = '') => { const b = el('button', { class: 'dtb-btn ' + cls, title, html: I[icon] }); b.addEventListener('click', fn); tb.append(b); return b; };
     act('gear', 'Settings', () => D.drawingSettings(w, d));
-    act(d.locked ? 'lock' : 'unlock', d.locked ? 'Unlock' : 'Lock', () => { d.locked = !d.locked; c._changed(); this.showDrawingToolbar(w, d); });
-    act('copy', 'Clone', () => c.cloneDrawing(d));
+    act(d.locked ? 'lock' : 'unlock', d.locked ? 'Unlock (Ctrl+Shift+L)' : 'Lock (Ctrl+Shift+L)', () => { c.toggleDrawingFlag(d, 'locked'); this.showDrawingToolbar(w, d); });
+    act('copy', 'Clone (Ctrl+D · or Ctrl+drag)', () => c.cloneDrawing(d));
     act('alarm', 'Add alert on this drawing level', () => { const p = d.points[d.points.length > 1 && d.type !== 'hline' ? 1 : 0].p; D.alertDialog(this, { price: p }); });
-    act('trash', 'Remove', () => c.removeDrawing(d), 'danger');
+    act('trash', 'Remove (Del)', () => c.removeDrawing(d), 'danger');
     tb.addEventListener('pointerdown', (e) => e.stopPropagation());
     w.el.append(tb);
   }
@@ -762,12 +765,13 @@ class App extends Emitter {
     if (e.drawing) {
       const d = e.drawing;
       return contextMenu(e.clientX, e.clientY, [
-        { label: 'Settings…', icon: 'gear', onClick: () => D.drawingSettings(w, d) },
-        { label: 'Clone', icon: 'copy', onClick: () => c.cloneDrawing(d) },
-        { label: d.locked ? 'Unlock' : 'Lock', icon: 'lock', onClick: () => { d.locked = !d.locked; c._changed(); } },
-        { label: 'Hide', icon: 'eyeOff', onClick: () => { d.hidden = true; c._changed(); } },
-        { label: 'Bring to front', icon: 'layout', onClick: () => { c.drawings = c.drawings.filter((x) => x !== d).concat(d); c._changed(); } },
-        { label: 'Send to back', icon: 'layout', onClick: () => { c.drawings = [d].concat(c.drawings.filter((x) => x !== d)); c._changed(); } },
+        { label: 'Settings…', icon: 'gear', shortcut: 'Enter', onClick: () => D.drawingSettings(w, d) },
+        { label: 'Clone', icon: 'copy', shortcut: 'Ctrl+D', onClick: () => c.cloneDrawing(d) },
+        { label: 'Copy', icon: 'copy', shortcut: 'Ctrl+C', onClick: () => { this.clipboard = { d: c._ser(d), symbol: w.cfg.symbol }; toast('Drawing copied — paste with Ctrl+V on any chart', 'info', 1800); } },
+        { label: d.locked ? 'Unlock' : 'Lock', icon: 'lock', shortcut: 'Ctrl+Shift+L', onClick: () => c.toggleDrawingFlag(d, 'locked') },
+        { label: 'Hide', icon: 'eyeOff', shortcut: 'Ctrl+Shift+H', onClick: () => c.toggleDrawingFlag(d, 'hidden') },
+        { label: 'Bring to front', icon: 'layout', shortcut: 'Ctrl+]', onClick: () => c.reorderDrawing(d, true) },
+        { label: 'Send to back', icon: 'layout', shortcut: 'Ctrl+[', onClick: () => c.reorderDrawing(d, false) },
         { divider: true },
         { label: 'Remove', icon: 'trash', danger: true, shortcut: 'Del', onClick: () => c.removeDrawing(d) },
       ]);
@@ -783,7 +787,8 @@ class App extends Emitter {
         { label: `Add alert on ${c.info.symbol} at ${fp}`, icon: 'alarm', shortcut: 'Alt+A', onClick: () => D.alertDialog(this, { price: p }) },
         { label: `Buy 1 ${c.info.symbol} @ ${fp} limit`, icon: 'trade', onClick: () => this.bottom.trading.ticket(w.cfg.symbol, 'buy', { type: 'limit', price: p }) },
         { label: `Sell 1 ${c.info.symbol} @ ${fp} limit`, icon: 'trade', onClick: () => this.bottom.trading.ticket(w.cfg.symbol, 'sell', { type: 'limit', price: p }) },
-        { label: `Draw horizontal line at ${fp}`, icon: 'hline', onClick: () => { c.snapshot(); c.drawings.push({ id: uid(), type: 'hline', pane: 'main', points: [{ t: e.t, p }], style: { ...TOOLS.hline.defaults } }); c._changed(); } },
+        ...(this.clipboard ? [{ label: 'Paste drawing', icon: 'copy', shortcut: 'Ctrl+V', onClick: () => c.pasteDrawing(this.clipboard.d, this.clipboard.symbol === w.cfg.symbol) }] : []),
+        { label: `Draw horizontal line at ${fp}`, icon: 'hline', shortcut: 'Alt+H', onClick: () => { c.snapshot(); c.drawings.push({ id: uid(), type: 'hline', pane: 'main', points: [{ t: e.t, p }], style: { ...TOOLS.hline.defaults } }); c._changed(); } },
         { divider: true },
       );
     }
@@ -893,8 +898,31 @@ class App extends Emitter {
       const k = e.key, ctrl = e.ctrlKey || e.metaKey;
       const alt = e.altKey;
       const code = e.code;
-      const toolKeys = { KeyT: 'trendline', KeyH: 'hline', KeyV: 'vline', KeyC: 'crossline', KeyF: 'fibretrace', KeyJ: 'hray', KeyB: 'brush', KeyX: 'rect', KeyP: 'path' };
-      if (alt && toolKeys[code] && !ctrl) { e.preventDefault(); this.setTool(toolKeys[code]); return; }
+      const sel = c.selected;
+      if (k === '?' && !ctrl && !alt) { e.preventDefault(); D.shortcutsDialog(); return; }
+      // ---- drawing tools
+      const toolKeys = { KeyT: 'trendline', KeyH: 'hline', KeyV: 'vline', KeyC: 'crossline', KeyF: 'fibretrace', KeyJ: 'hray', KeyB: 'brush', KeyX: 'rect', KeyP: 'path', KeyE: 'ellipse', KeyM: 'measure', KeyZ: 'zoom', KeyN: 'note' };
+      const shiftToolKeys = { KeyL: 'long', KeyS: 'short', KeyT: 'text', KeyC: 'channel', KeyF: 'fibext', KeyR: 'pricerange', KeyD: 'datepricerange', KeyP: 'pitchfork', KeyA: 'arrow', KeyX: 'xabcd' };
+      if (alt && e.shiftKey && !ctrl && shiftToolKeys[code]) { e.preventDefault(); this.setTool(shiftToolKeys[code]); return; }
+      if (alt && !e.shiftKey && toolKeys[code] && !ctrl) { e.preventDefault(); this.setTool(this.tool === toolKeys[code] ? null : toolKeys[code]); return; }
+      // ---- actions on the selected drawing
+      if (ctrl && !alt && code === 'KeyC' && sel && !window.getSelection()?.toString()) { e.preventDefault(); this.clipboard = { d: c._ser(sel), symbol: this.active.cfg.symbol }; toast('Drawing copied', 'info', 1200); return; }
+      if (ctrl && !alt && code === 'KeyV' && this.clipboard) { e.preventDefault(); c.pasteDrawing(this.clipboard.d, this.clipboard.symbol === this.active.cfg.symbol); return; }
+      if (ctrl && !alt && code === 'KeyD' && sel) { e.preventDefault(); c.cloneDrawing(sel); return; }
+      if (ctrl && !alt && e.shiftKey && code === 'KeyL' && sel) { e.preventDefault(); c.toggleDrawingFlag(sel, 'locked'); toast(sel.locked ? 'Drawing locked' : 'Drawing unlocked', 'info', 1200); return; }
+      if (ctrl && !alt && e.shiftKey && code === 'KeyH' && sel) { e.preventDefault(); c.toggleDrawingFlag(sel, 'hidden'); toast('Drawing hidden — show it again from the Object Tree (Alt+O)', 'info', 2500); return; }
+      if (ctrl && (code === 'BracketRight' || code === 'BracketLeft') && sel) { e.preventDefault(); c.reorderDrawing(sel, code === 'BracketRight'); return; }
+      if (k === 'Tab' && !ctrl && !alt && c.drawings.length) { e.preventDefault(); c.cycleSelection(e.shiftKey ? -1 : 1); return; }
+      if (sel && !ctrl && !alt && k.startsWith('Arrow') && !c.creating) {
+        e.preventDefault(); const m = e.shiftKey ? 10 : 1;
+        c.nudgeDrawing(sel, k === 'ArrowLeft' ? -m : k === 'ArrowRight' ? m : 0, k === 'ArrowUp' ? m : k === 'ArrowDown' ? -m : 0); return;
+      }
+      if (k === 'Enter' && sel && !c.creating) { e.preventDefault(); D.drawingSettings(this.active, sel); return; }
+      // ---- chart / panels
+      if (k === 'Home' && !ctrl) { e.preventDefault(); c.scrollToEnd(); return; }
+      if (alt && !e.shiftKey && code === 'KeyD') { e.preventDefault(); this.panels.toggle('datawindow'); return; }
+      if (alt && !e.shiftKey && code === 'KeyO') { e.preventDefault(); this.panels.toggle('objtree'); return; }
+      if (alt && !e.shiftKey && code === 'KeyK') { e.preventDefault(); this.panels.toggle('hotlist'); return; }
       if (alt && code === 'KeyR') { e.preventDefault(); c.resetView(); return; }
       if (alt && code === 'KeyA') { e.preventDefault(); D.alertDialog(this); return; }
       if (alt && code === 'KeyS') { e.preventDefault(); this.screenshot(); return; }

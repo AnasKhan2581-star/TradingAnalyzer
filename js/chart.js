@@ -320,11 +320,59 @@ export class Chart extends Emitter {
   _changed() { this.emit('drawings', this.getDrawings()); this.emit('select', this.selected); this.render(); }
   removeDrawing(d) { if (!d) return; this.snapshot(); this.drawings = this.drawings.filter((x) => x !== d); if (this.selected === d) this.selected = null; this._changed(); }
   removeAllDrawings() { if (!this.drawings.length) return; this.snapshot(); this.drawings = []; this.selected = null; this._changed(); }
-  cloneDrawing(d) {
-    if (!d) return; this.snapshot();
-    const c = JSON.parse(JSON.stringify(this._ser(d))); c.id = uid();
-    const off = 5 * this.info.intervalMs; c.points.forEach((p) => { p.t += off; });
+  cloneDrawing(d, bars = 5) {
+    if (!d) return null; this.snapshot();
+    const c = JSON.parse(JSON.stringify(this._ser(d))); c.id = uid(); c.locked = false; c.hidden = false;
+    if (bars) c.points = c.points.map((p) => ({ ...p, t: this.idxT(this.tIdx(p.t) + bars) }));
     this.drawings.push(c); this.selected = c; this._changed();
+    return c;
+  }
+  // Paste a copied drawing: same coordinates (shifted a few bars) if they're on screen for the same
+  // symbol, otherwise re-anchored at the centre of the view with prices scaled proportionally.
+  pasteDrawing(src, sameSymbol) {
+    if (!src || !TOOLS[src.type]) return null;
+    const d = JSON.parse(JSON.stringify(src)); d.id = uid(); d.locked = false; d.hidden = false;
+    if (!this.paneOf(d.pane)) d.pane = 'main';
+    const pane = this.paneOf(d.pane);
+    const idxs = d.points.map((p) => this.tIdx(p.t));
+    const i0 = this.xToIdx(0), i1 = this.xToIdx(this.plotW);
+    const pTop = this.y2p(pane, pane.top), pBot = this.y2p(pane, pane.top + pane.h);
+    const lo = Math.min(pTop, pBot), hi = Math.max(pTop, pBot);
+    const inView = idxs.every((i) => i >= i0 && i <= i1) && d.points.every((p) => p.p >= lo && p.p <= hi);
+    if (sameSymbol && inView) d.points = d.points.map((p, k) => ({ ...p, t: this.idxT(idxs[k] + 3) }));
+    else {
+      const ci = Math.round((i0 + Math.min(i1, this.disp.length - 1)) / 2), cp = this.y2p(pane, pane.top + pane.h / 2), p0 = d.points[0].p;
+      d.points = d.points.map((p, k) => ({ ...p, t: this.idxT(Math.round(ci + idxs[k] - idxs[0])), p: p0 ? cp * (p.p / p0) : cp }));
+    }
+    this.snapshot(); this.drawings.push(d); this.selected = d; this._changed();
+    return d;
+  }
+  // Move the selected drawing by whole bars and/or price steps (0.5% of the visible price range)
+  nudgeDrawing(d, bars, steps) {
+    if (!d || d.locked || this.lockAll) return;
+    const now = Date.now(); if (!this._nudgeT || now - this._nudgeT > 700) this.snapshot(); this._nudgeT = now;
+    const pane = this.paneOf(d.pane) || this.panes[0];
+    const step = Math.abs(this.y2p(pane, pane.top) - this.y2p(pane, pane.top + pane.h)) * 0.005;
+    d.points = d.points.map((p) => ({ ...p, t: bars ? this.idxT(this.tIdx(p.t) + bars) : p.t, p: p.p + steps * step }));
+    this._changed();
+  }
+  reorderDrawing(d, front) {
+    if (!d) return; this.snapshot();
+    this.drawings = this.drawings.filter((x) => x !== d);
+    if (front) this.drawings.push(d); else this.drawings.unshift(d);
+    this._changed();
+  }
+  toggleDrawingFlag(d, flag) { if (!d) return; this.snapshot(); d[flag] = !d[flag]; if (flag === 'hidden' && d.hidden) this.selected = null; this._changed(); }
+  // Tab / Shift+Tab: select the next / previous visible drawing
+  cycleSelection(dir) {
+    const list = this.drawings.filter((d) => !d.hidden && TOOLS[d.type] && !TOOLS[d.type].temp);
+    if (!list.length) return null;
+    const i = list.indexOf(this.selected);
+    const next = list[(i < 0 ? (dir > 0 ? 0 : list.length - 1) : (i + dir + list.length) % list.length)];
+    this.select(next);
+    const idx = this.tIdx(next.points[0].t);
+    if (idx < this.xToIdx(0) || idx > this.xToIdx(this.plotW)) this.goToTime(next.points[0].t);
+    return next;
   }
   updateDrawing(d, style) { this.snapshot(); Object.assign(d.style, style); this._changed(); }
   select(d) { this.selected = d; this.emit('select', d); this.render(); }
@@ -1259,12 +1307,13 @@ export class Chart extends Emitter {
       }
       const h = !this.lockAll && this._hitHandle(x, y);
       if (h) { this.snapshot(); this.selected = h.d; this.emit('select', h.d); this.drag = { kind: 'handle', ...h }; return; }
-      const d = this._hitDrawing(x, y);
+      let d = this._hitDrawing(x, y), cloned = false;
+      if (d && (e.ctrlKey || e.metaKey) && !this.lockAll) { d = this.cloneDrawing(d, 0); cloned = true; }
       if (d) {
         this.selected = d; this.emit('select', d);
         if (!d.locked && !this.lockAll) {
           const pt = this._pt(r.pane, x, y, false);
-          this.drag = { kind: 'move', d, pane: r.pane, i0: this.tIdx(pt.t), p0: pt.p, orig: d.points.map((p) => ({ ...p, i: this.tIdx(p.t) })), snapped: false };
+          this.drag = { kind: 'move', d, pane: r.pane, i0: this.tIdx(pt.t), p0: pt.p, orig: d.points.map((p) => ({ ...p, i: this.tIdx(p.t) })), snapped: cloned };
         }
         this.render(); return;
       }

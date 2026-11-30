@@ -308,14 +308,43 @@ export function intervalPrompt(app, initial) {
 }
 
 export function shortcutsDialog() {
-  const rows = [
-    ['Symbol search', 'Start typing / Ctrl+K'], ['Change interval', 'Type a number / ,'], ['Indicators', '/'], ['Trend line', 'Alt+T'], ['Horizontal line', 'Alt+H'], ['Horizontal ray', 'Alt+J'],
-    ['Vertical line', 'Alt+V'], ['Cross line', 'Alt+C'], ['Fib retracement', 'Alt+F'], ['Rectangle', 'Alt+X'], ['Brush', 'Alt+B'], ['Path', 'Alt+P'], ['Measure', 'Shift + Click'],
-    ['Finish path / polyline', 'Enter or double-click'], ['Cancel drawing', 'Esc'], ['Delete selected drawing', 'Del'], ['Undo / Redo', 'Ctrl+Z / Ctrl+Y'], ['Add alert', 'Alt+A'],
-    ['Reset chart', 'Alt+R / double-click time axis'], ['Auto-fit price scale', 'Double-click price axis'], ['Invert scale', 'Alt+I'], ['Log scale', 'Alt+L'], ['Go to date', 'Alt+G'],
-    ['Snapshot', 'Alt+S'], ['Save layout', 'Ctrl+S'], ['Zoom', 'Mouse wheel / ↑ ↓ / + -'], ['Scroll', '← → / Shift + wheel / drag'], ['Toggle watchlist', 'Alt+W'],
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  const K = (t) => (mac ? t.replace(/Ctrl\+/g, '⌘').replace(/Alt\+/g, '⌥').replace(/Shift\+/g, '⇧') : t);
+  const groups = [
+    ['Drawing tools', [
+      ['Trend line', 'Alt+T'], ['Horizontal line', 'Alt+H'], ['Horizontal ray', 'Alt+J'], ['Vertical line', 'Alt+V'], ['Cross line', 'Alt+C'],
+      ['Arrow', 'Alt+Shift+A'], ['Parallel channel', 'Alt+Shift+C'], ['Pitchfork', 'Alt+Shift+P'], ['Fib retracement', 'Alt+F'], ['Fib extension', 'Alt+Shift+F'],
+      ['Rectangle', 'Alt+X'], ['Ellipse', 'Alt+E'], ['Path', 'Alt+P'], ['Brush', 'Alt+B'], ['Text', 'Alt+Shift+T'], ['Note', 'Alt+N'], ['XABCD pattern', 'Alt+Shift+X'],
+      ['Long position', 'Alt+Shift+L'], ['Short position', 'Alt+Shift+S'], ['Price range', 'Alt+Shift+R'], ['Date & price range', 'Alt+Shift+D'],
+      ['Measure', 'Alt+M  ·  Shift+Click'], ['Zoom into area', 'Alt+Z'], ['Finish path / polyline', 'Enter  ·  double-click'], ['Cancel drawing / deselect', 'Esc'],
+    ]],
+    ['Selected drawing', [
+      ['Duplicate (clone)', 'Ctrl+D'], ['Clone while dragging', 'Ctrl+drag'], ['Copy', 'Ctrl+C'], ['Paste (works on any symbol)', 'Ctrl+V'],
+      ['Move by 1 bar / 1 step', '← → ↑ ↓'], ['Move by 10', 'Shift+← → ↑ ↓'], ['Select next / previous drawing', 'Tab  ·  Shift+Tab'],
+      ['Settings', 'Enter  ·  double-click'], ['Lock / unlock', 'Ctrl+Shift+L'], ['Hide', 'Ctrl+Shift+H'], ['Bring to front / send to back', 'Ctrl+]  ·  Ctrl+['],
+      ['Delete', 'Del  ·  Backspace'], ['Undo / redo', 'Ctrl+Z  ·  Ctrl+Y'],
+    ]],
+    ['Chart', [
+      ['Symbol search', 'Start typing  ·  Ctrl+K'], ['Change interval', 'Type a number  ·  ,'], ['Indicators', '/'], ['Zoom in / out', 'Wheel  ·  ↑ ↓  ·  + −  ·  Ctrl+↑ ↓'],
+      ['Scroll', '← →  ·  Shift+wheel  ·  drag'], ['Jump to latest bar', 'Home'], ['Reset chart view', 'Alt+R  ·  double-click time axis'],
+      ['Auto-fit price scale', 'Double-click price axis  ·  click A'], ['Log scale', 'Alt+L'], ['Invert scale', 'Alt+I'], ['Go to date', 'Alt+G'],
+      ['Add alert', 'Alt+A'], ['Snapshot', 'Alt+S'], ['Save layout', 'Ctrl+S'],
+    ]],
+    ['Panels', [['Watchlist', 'Alt+W'], ['Data Window', 'Alt+D'], ['Object Tree', 'Alt+O'], ['Hotlists', 'Alt+K'], ['This list', '?']]],
   ];
-  dialog({ title: 'Keyboard shortcuts', width: 520, body: el('table', { class: 'tbl kb' }, ...rows.map(([a, b]) => el('tr', {}, el('td', {}, a), el('td', {}, el('kbd', {}, b))))) });
+  const q = el('input', { class: 'inp', placeholder: 'Filter shortcuts…' });
+  const box = el('div', { class: 'kb-groups' });
+  const render = () => {
+    const f = q.value.trim().toLowerCase(); box.innerHTML = '';
+    for (const [title, rows] of groups) {
+      const list = rows.filter(([a, b]) => !f || a.toLowerCase().includes(f) || b.toLowerCase().includes(f));
+      if (!list.length) continue;
+      box.append(el('div', { class: 'fsec' }, title.toUpperCase()), el('table', { class: 'tbl kb' }, ...list.map(([a, b]) => el('tr', {}, el('td', {}, a), el('td', {}, ...K(b).split('  ·  ').map((x, i) => [i ? el('span', { class: 'muted' }, ' or ') : null, el('kbd', {}, x)]).flat())))));
+    }
+    if (!box.children.length) box.append(el('div', { class: 'empty' }, 'No matching shortcut'));
+  };
+  q.addEventListener('input', render); render();
+  dialog({ title: 'Keyboard shortcuts', width: 560, body: el('div', { class: 'form' }, q, box, el('p', { class: 'muted sm' }, mac ? '⌘ = Command, ⌥ = Option, ⇧ = Shift.' : 'On Mac use ⌘ instead of Ctrl and ⌥ instead of Alt.')) });
 }
 
 void $; void fmtPct; void menu;

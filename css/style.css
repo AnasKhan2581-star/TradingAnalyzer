@@ -821,3 +821,6 @@ img.sym-badge.coin { background: transparent; object-fit: contain; }
 .wl-name { min-width: 48px; flex: 0 1 auto; }
 .wl-ex { font-size: 8px; padding: 0 3px; }
 .wl-ex.bin { display: none; }
+.kb-groups .fsec { margin-top: 14px; }
+.kb-groups .tbl.kb td:first-child { color: var(--text2); }
+.kb-groups .tbl.kb kbd { margin: 2px 0; }
