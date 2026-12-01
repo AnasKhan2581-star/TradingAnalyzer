@@ -2,7 +2,17 @@
 <html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" id="vp" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <script>
+    // Phones get a denser 80% display size by default (like browser zoom at 80%); changeable in Menu → Display size
+    (function () {
+      try {
+        if (Math.min(screen.width, screen.height) >= 600) return;
+        var k = parseFloat(localStorage.getItem('ta_mscale')); if (!(k >= 0.5 && k <= 1.2)) k = 0.8;
+        document.getElementById('vp').setAttribute('content', 'width=device-width, initial-scale=' + k + ', minimum-scale=' + k + ', maximum-scale=' + k + ', user-scalable=no, viewport-fit=cover');
+      } catch (e) {}
+    })();
+  </script>
   <title>TradingAnalyzer — Live Charts, Indicators, Screener &amp; Paper Trading</title>
   <meta name="description" content="Advanced browser-based charting platform: real-time crypto data, 45+ indicators, 50+ drawing tools, multi-chart layouts, alerts, screener, strategy tester, script editor and paper trading.">
   <meta name="theme-color" content="#0f0f0f">

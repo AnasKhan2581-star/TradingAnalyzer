@@ -294,9 +294,19 @@ function analysisHub() {
     el('div', { class: 'hub-h' }, 'ACCOUNT & APP'),
     grid(2, cloud.user ? tile('user', cloud.user.name || 'Account', () => Account.menu(app, $('#mobilenav [data-tab=menu]'))) : tile('user', 'Sign in with Google', () => Account.signInDialog(app), 'accent'),
       tile(app.theme === 'dark' ? 'sun' : 'moon', app.theme === 'dark' ? 'Light theme' : 'Dark theme', () => app.toggleTheme()),
-      tile('camera', 'Snapshot', () => app.screenshot()), tile('download', 'Export / backup', () => app.saveMenu($('#mbar .mb-acts')))),
+      tile('camera', 'Snapshot', () => app.screenshot()), tile('download', 'Export / backup', () => app.saveMenu($('#mbar .mb-acts'))),
+      tile('zoomin', `Display size ${Math.round(displayScale() * 100)}%`, () => displaySizeSheet())),
   );
   sheet('Analysis hub', content, 'tall');
+}
+// phone display size (viewport scale), read by the inline script in index.html before the page renders
+function displayScale() { const k = parseFloat(localStorage.getItem('ta_mscale')); return k >= 0.5 && k <= 1.2 ? k : 0.8; }
+function displaySizeSheet() {
+  const cur = displayScale();
+  const box = el('div', { class: 'type-grid' }, ...[[0.7, 'Smallest'], [0.8, 'Small (default)'], [0.9, 'Medium'], [1, 'Large']].map(([k, l]) =>
+    el('button', { class: 'hub-tile' + (k === cur ? ' on' : ''), onclick: () => { try { localStorage.setItem('ta_mscale', String(k)); } catch (e) {} location.reload(); } },
+      el('span', { class: 'ht-i', style: { fontSize: Math.round(14 + (k - 0.7) * 30) + 'px', fontWeight: 700 } }, Math.round(k * 100) + '%'), el('span', { class: 'ht-l' }, l))));
+  sheet('Display size', box);
 }
 function quickTypes() {
   const w = app.active;
