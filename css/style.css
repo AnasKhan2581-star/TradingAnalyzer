@@ -856,3 +856,17 @@ img.sym-badge.coin { background: transparent; object-fit: contain; }
 ::-webkit-scrollbar-button { display: none; height: 0; width: 0; }
 ::-webkit-scrollbar-corner { background: transparent; }
 @media (max-width: 768px) { .rp-resize { display: none; } }
+
+/* mobile: left-edge handle that docks the drawing toolbar */
+#ltHandle { display: none; }
+@media (max-width: 768px) {
+  #ltHandle { display: grid; place-items: center; position: absolute; left: 0; top: 50%; transform: translateY(-50%); z-index: 6; width: 18px; height: 52px; padding: 0; border-radius: 0 8px 8px 0; color: var(--text2); background: color-mix(in srgb, var(--bg2) 88%, transparent); border: 1px solid var(--border); border-left: 0; box-shadow: var(--shadow); touch-action: manipulation; }
+  #ltHandle svg { width: 16px; height: 16px; transition: transform .2s ease; }
+  #ltHandle:active { background: var(--hover); color: var(--text); }
+  body.lt-pin #ltHandle svg { transform: rotate(180deg); }
+  body.lt-pin #lefttb { position: relative; transform: none; box-shadow: none; width: 52px; flex: none; transition: none; z-index: 8; }
+  body.lt-pin #lefttb .lt-btn { width: 40px; height: 40px; }
+  body.lt-pin #lefttb .lt-arrow { right: -4px; }
+}
+/* keyboard hints are noise on touch-only devices */
+@media (pointer: coarse) and (max-width: 768px) { .mi-short { display: none; } }

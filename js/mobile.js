@@ -20,6 +20,7 @@ export function initMobile(a) {
   buildHeader();
   buildBar();
   extendFavBar();
+  buildToolbarHandle();
   const applyInset = () => { for (const w of app.widgets) { w.chart.topInset = isMobile() ? 120 : 0; w.chart.render(); } };
   for (const w of app.widgets) if (isMobile()) { w.chart.legendCollapsed = true; w.chart._buildLegend(); }
   applyInset();
@@ -209,6 +210,20 @@ function toggleDrawMode(force) {
   $('#mbar .draw-btn')?.classList.toggle('on', on);
   if (on && !app.favTools.length) document.body.classList.add('lt-open');
   syncDrawBar();
+}
+// left-edge tab that docks the full desktop drawing toolbar beside the chart (like TradingView)
+function buildToolbarHandle() {
+  const h = el('button', { id: 'ltHandle', title: 'Show drawing toolbar', 'aria-label': 'Toggle drawing toolbar', html: I.chevronR });
+  const set = (on) => {
+    document.body.classList.toggle('lt-pin', on);
+    if (on) document.body.classList.remove('lt-open');
+    h.title = on ? 'Hide drawing toolbar' : 'Show drawing toolbar';
+    store.set('ltPin', on);
+  };
+  h.addEventListener('pointerdown', (e) => e.stopPropagation());
+  h.addEventListener('click', (e) => { e.stopPropagation(); closePopup(); set(!document.body.classList.contains('lt-pin')); });
+  $('#chartsWrap').append(h);
+  set(!!store.get('ltPin', false));
 }
 function extendFavBar() {
   const orig = app.renderFavBar.bind(app);
