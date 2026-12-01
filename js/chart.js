@@ -553,12 +553,18 @@ export class Chart extends Emitter {
     if (sc.mode === 'log') {
       const pmin = sc.inv(sc.min), pmax = sc.inv(sc.max);
       if (!(pmin > 0)) return out;
-      let step = niceStep((pmax - pmin) / target);
-      const mags = [];
-      for (let e = Math.floor(Math.log10(pmin)); e <= Math.ceil(Math.log10(pmax)); e++) for (const m of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 9]) mags.push(m * Math.pow(10, e));
-      let last = -Infinity;
-      for (const v of mags) { if (v < pmin || v > pmax) continue; const y = this.p2y(pane, v); if (Math.abs(y - last) >= 28) { out.push({ v, y }); last = y; } }
-      void step;
+      // walk up the scale picking a "nice" round step for the local price level, so zooming the
+      // price axis keeps adding in-between levels (50,000 → 55,000 → 52,500 …) like a linear scale
+      const perPx = (Math.log(pmax) - Math.log(pmin)) / Math.max(1, pane.h);
+      let v = pmin, last = -Infinity, guard = 0;
+      while (v <= pmax && guard++ < 200) {
+        const step = niceStep(v * (Math.exp(perPx * 40) - 1));
+        const t = Math.ceil(v / step - 1e-9) * step;
+        if (t > pmax) break;
+        const y = this.p2y(pane, t);
+        if (Math.abs(y - last) >= 28) { out.push({ v: t, y, dec: decimalsOf(step) }); last = y; }
+        v = t + step * 0.01;
+      }
       return out;
     }
     const step = niceStep((sc.max - sc.min) / target);
@@ -970,7 +976,7 @@ export class Chart extends Emitter {
       for (const t of pticks.get(pane.id)) {
         if (t.y < pane.top + 6 || t.y > pane.top + pane.h - 6) continue;
         const txt = isMain
-          ? (sc.mode === 'percent' ? fmtPct(t.t ?? (t.v / sc.base - 1) * 100, 2) : fmtPrice(t.v, sc.mode === 'log' ? this.info.precision : Math.min(8, Math.max(this.info.precision, t.dec ?? 0))))
+          ? (sc.mode === 'percent' ? fmtPct(t.t ?? (t.v / sc.base - 1) * 100, 2) : fmtPrice(t.v, Math.min(8, Math.max(this.info.precision, t.dec ?? 0))))
           : fmtNum(t.v, Math.min(4, Math.max(0, t.dec ?? 2)));
         ctx.strokeStyle = th.border; ctx.beginPath(); ctx.moveTo(x0, Math.round(t.y) + 0.5); ctx.lineTo(x0 + 4, Math.round(t.y) + 0.5); ctx.stroke();
         ctx.fillText(txt, x0 + 8, t.y);
