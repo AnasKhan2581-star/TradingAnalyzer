@@ -932,6 +932,12 @@ export class Chart extends Emitter {
       ctx.save();
       try { tool.draw(c, d, P); } catch (e) { console.warn(e); }
       ctx.restore();
+      if (tool.selBox && d._box && (d === this.selected || d === this.hoverDrawing || this.drag?.d === d)) {
+        const [bx, by, bw, bh] = d._box;
+        ctx.save(); ctx.lineWidth = 1; ctx.setLineDash([]); ctx.strokeStyle = '#2962FF';
+        ctx.strokeRect(Math.round(bx - 3) + 0.5, Math.round(by - 3) + 0.5, Math.round(bw + 6), Math.round(bh + 6));
+        ctx.restore();
+      }
       if ((d === this.selected || d === this.hoverDrawing) && !d.locked) {
         const H = tool.handles ? tool.handles(c, d, P) : P;
         ctx.lineWidth = 1.5; ctx.setLineDash([]);
@@ -1469,7 +1475,7 @@ export class Chart extends Emitter {
       case 'pline': { dr.pl.price = this.y2p(this.panes[0], y); dr.moved = true; break; }
       case 'handle': {
         const tool = TOOLS[dr.d.type], pt = this._pt(dr.pane, x, y, true);
-        if (tool.drag) tool.drag(dr.d, dr.i, pt); else dr.d.points[dr.i] = pt;
+        if (tool.resizeDrag) tool.resizeDrag(dr.d, x, y, dr); else if (tool.drag) tool.drag(dr.d, dr.i, pt); else dr.d.points[dr.i] = pt;
         dr.moved = true; break;
       }
       case 'move': {

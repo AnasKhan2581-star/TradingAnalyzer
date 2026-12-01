@@ -626,6 +626,16 @@ reg({
     const st = d.style;
     const r = textBox(c.ctx, st.text || 'Text', P[0].x, P[0].y, { color: st.textColor || st.color, size: st.fontSize, bold: st.bold, bg: st.bgOn ? st.bg : null, baseline: 'bottom', pad: 2 });
     d._hit.push({ rect: [...r, true] });
+    d._box = r;
+  },
+  // selected text shows a frame; its lower-right corner is a resize handle that scales the font
+  selBox: true,
+  handles(c, d, P) { const b = d._box; return b ? [{ x: b[0] + b[2] + 3, y: b[1] + b[3] + 3 }] : P; },
+  resizeDrag(d, x, y, dr) {
+    const b = d._box; if (!b) return;
+    if (!dr.r0) dr.r0 = { fs: d.style.fontSize || 16, x0: b[0], y0: b[1], w: Math.max(8, b[2]), h: Math.max(8, b[3]) };
+    const r0 = dr.r0, k = Math.max((x - r0.x0) / r0.w, (y - r0.y0) / r0.h);
+    d.style.fontSize = Math.max(8, Math.min(160, Math.round(r0.fs * k)));
   },
 });
 reg({
