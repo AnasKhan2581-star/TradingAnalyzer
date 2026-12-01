@@ -54,3 +54,9 @@ python3 -m http.server 8000
 (ES modules need to be served over HTTP; opening the file directly will not work.)
 
 All state is stored in your browser's localStorage, and additionally in your account when signed in.
+
+## Releasing updates
+
+Browsers cache the CSS/JS files, so every file is loaded with `?v=<version>` from `version.json`
+(fetched fresh on each visit). Run `./scripts/bump-version.sh` before each push so visitors get the
+new code on their next reload.
