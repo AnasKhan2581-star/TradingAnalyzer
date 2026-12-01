@@ -77,7 +77,8 @@ export const I = {
   circle: s('<circle cx="14" cy="14" r="8"/>'),
   ellipse: s('<ellipse cx="14" cy="14" rx="10" ry="6"/>'),
   triangle: s('<path d="M14 6l9 15H5z"/>'),
-  path: s('<path d="M5 20l6-9 5 6 7-9M23 8l-1 4M23 8l-4 1"/>'),
+  path: s('<path d="M6.3 18.6l3.4-4.2M12.4 14.2l2.3 2.6M17.6 16.6l5.4-8.6M23 8l-.3 4.3M23 8l-3.9 1.9"/><circle cx="5" cy="20.2" r="1.9"/><circle cx="11" cy="12.3" r="1.9"/><circle cx="16.2" cy="18.3" r="1.9"/>'),
+  arrowline: s('<path d="M6 22L21.5 6.5M21.5 6.5l-6 1.2M21.5 6.5l-1.2 6"/><circle cx="6" cy="22" r="2" fill="currentColor"/>'),
   polyline: s('<path d="M5 20l6-9 5 6 7-9"/>'),
   curve: s('<path d="M5 20C9 4 19 4 23 20"/>'),
   arc: s('<path d="M5 20A10 10 0 0 1 23 20z"/>'),
@@ -150,7 +151,7 @@ export const I = {
 };
 
 export const TOOL_ICON = {
-  trendline: 'trendline', ray: 'ray', extended: 'extended', infoline: 'infoline', trendangle: 'trendangle', arrow: 'path', hline: 'hline', hray: 'hray', vline: 'vline', crossline: 'crossline',
+  trendline: 'trendline', ray: 'ray', extended: 'extended', infoline: 'infoline', trendangle: 'trendangle', arrow: 'arrowline', hline: 'hline', hray: 'hray', vline: 'vline', crossline: 'crossline',
   channel: 'channel', regression: 'regression', pitchfork: 'pitchfork', fibretrace: 'fib', fibext: 'fib', fibtime: 'fibtime', fibfan: 'fibfan', gannfan: 'gannfan',
   xabcd: 'pattern', abcd: 'pattern', trianglepat: 'triangle', hs: 'hs', threedrives: 'pattern', elliott5: 'elliott', elliott3: 'elliott', elliotttri: 'elliott', elliottwxy: 'elliott',
   long: 'forecast', short: 'short', projection: 'projection', pricerange: 'pricerange', daterange: 'daterange', datepricerange: 'datepricerange',

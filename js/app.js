@@ -196,7 +196,12 @@ class App extends Emitter {
     this.cfgs = store.get('widgets', null) || [defaultWidget()];
     this.activeIdx = Math.min(store.get('active', 0), this.cfgs.length - 1);
     this.favIntervals = store.get('favIntervals', ['1m', '5m', '15m', '1h', '4h', '1d', '1w']);
-    this.favTools = store.get('favTools', ['trendline', 'hline', 'fibretrace', 'rect', 'long']);
+    this.favTools = store.get('favTools', ['trendline', 'hline', 'fibretrace', 'path', 'rect', 'long']);
+    // one-time: add the Path tool to existing quick-drawing bars (TradingView has it there by default)
+    if (!store.get('favPathAdded', false)) {
+      if (!this.favTools.includes('path')) { const i = this.favTools.indexOf('long'); this.favTools.splice(i < 0 ? this.favTools.length : i, 0, 'path'); store.set('favTools', this.favTools); }
+      store.set('favPathAdded', true);
+    }
     this.lastTool = store.get('lastTool', {});
     this.sync = store.get('sync', { symbol: false, interval: false, crosshair: true, time: false });
     this.customScripts = store.get('scripts', []);
