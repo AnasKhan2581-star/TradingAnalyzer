@@ -311,9 +311,16 @@ function analysisHub() {
     grid(2, cloud.user ? tile('user', cloud.user.name || 'Account', () => Account.menu(app, $('#mobilenav [data-tab=menu]'))) : tile('user', 'Sign in with Google', () => Account.signInDialog(app), 'accent'),
       tile(app.theme === 'dark' ? 'sun' : 'moon', app.theme === 'dark' ? 'Light theme' : 'Dark theme', () => app.toggleTheme()),
       tile('camera', 'Snapshot', () => app.screenshot()), tile('download', 'Export / backup', () => app.saveMenu($('#mbar .mb-acts'))),
-      tile('zoomin', `Display size ${Math.round(displayScale() * 100)}%`, () => displaySizeSheet())),
+      tile('zoomin', `Display size ${Math.round(displayScale() * 100)}%`, () => displaySizeSheet()),
+      ...(matchMedia('(display-mode: standalone)').matches ? [] : [tile('download', 'Install app', () => installApp())])),
   );
   sheet('Analysis hub', content, 'tall');
+}
+// add the app to the home screen (Chrome's install prompt when available, otherwise how-to)
+function installApp() {
+  const ev = window.__installPrompt;
+  if (ev) { ev.prompt(); ev.userChoice.finally(() => { window.__installPrompt = null; }); return; }
+  toast('In Chrome: tap ⋮ (top right) → "Install app" or "Add to Home screen". On iPhone Safari: Share → "Add to Home Screen".', 'info', 8000);
 }
 // phone display size (viewport scale), read by the inline script in index.html before the page renders
 function displayScale() { const k = parseFloat(localStorage.getItem('ta_mscale')); return k >= 0.5 && k <= 1.2 ? k : 0.8; }
