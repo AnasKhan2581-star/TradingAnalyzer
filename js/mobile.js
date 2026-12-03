@@ -21,7 +21,7 @@ export function initMobile(a) {
   buildBar();
   extendFavBar();
   buildToolbarHandle();
-  const applyInset = () => { for (const w of app.widgets) { w.chart.topInset = isMobile() ? 120 : 0; w.chart.render(); } };
+  const applyInset = () => { for (const w of app.widgets) { w.chart.topInset = isMobile() ? 120 : 0; w.chart.scaleButtons = isMobile(); w.chart.render(); } };
   for (const w of app.widgets) if (isMobile()) { w.chart.legendCollapsed = true; w.chart._buildLegend(); }
   applyInset();
   app.on('layouts', applyInset); app.on('loaded', applyInset); window.addEventListener('resize', debounce(applyInset, 150));

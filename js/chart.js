@@ -1031,8 +1031,21 @@ export class Chart extends Emitter {
         label(pane, this.cross.y, fmtv(this.y2p(pane, this.cross.y)), th.crossLabel);
       }
       // "A" button: shown while the scale is manual; tap it to turn auto-scale back on
-      pane._autoBtn = null;
-      if (!sc.auto && pane.h > 60) {
+      pane._autoBtn = null; pane._logBtn = null;
+      if (this.scaleButtons && pane === this.panes[0] && pane.h > 60) {
+        // phones (no bottom toolbar): TradingView-style "L" (log) and "A" (auto) toggles, filled blue while on
+        const bs = 22, by = pane.top + pane.h - bs - 6, ax = x0 + this.axisW - bs - 6, lx = ax - bs - 6;
+        const btn = (bx, txt, on) => {
+          ctx.setLineDash([]); ctx.lineWidth = 1.5; ctx.strokeStyle = on ? '#2962FF' : th.border; ctx.fillStyle = on ? '#2962FF' : th.labelBg;
+          ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(bx, by, bs, bs, 5); else ctx.rect(bx, by, bs, bs); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = on ? '#fff' : th.text; ctx.font = FONT(12, true); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(txt, bx + bs / 2, by + bs / 2 + 0.5);
+        };
+        btn(lx, 'L', sc.mode === 'log'); btn(ax, 'A', !!sc.auto);
+        ctx.textAlign = 'left'; ctx.font = FONT(S.scaleText);
+        pane._logBtn = [lx - 3, by - 6, bs + 6, bs + 12];
+        pane._autoBtn = [ax - 3, by - 6, bs + 9, bs + 12];
+      } else if (!sc.auto && pane.h > 60) {
         const bs = 22, bx = x0 + this.axisW - bs - 6, by = pane.top + pane.h - bs - 6;
         ctx.fillStyle = th.labelBg; ctx.strokeStyle = '#2962FF'; ctx.lineWidth = 1.5; ctx.setLineDash([]);
         ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(bx, by, bs, bs, 5); else ctx.rect(bx, by, bs, bs); ctx.fill(); ctx.stroke();
@@ -1345,7 +1358,13 @@ export class Chart extends Emitter {
       this.canvas.style.cursor = 'grabbing';
     } else if (r.kind === 'price') {
       const ab = r.pane._autoBtn;
-      if (ab && x >= ab[0] && x <= ab[0] + ab[2] && y >= ab[1] && y <= ab[1] + ab[3]) { this.setAutoScale(r.pane); return; }
+      const inB = (b) => b && x >= b[0] && x <= b[0] + b[2] && y >= b[1] && y <= b[1] + b[3];
+      if (inB(r.pane._logBtn)) { this.emit('scalemode', this.scaleMode === 'log' ? 'normal' : 'log'); return; }
+      if (inB(ab)) {
+        if (this.scaleButtons && r.pane.scale.auto) { r.pane.scale.auto = false; this.emit('autoscale', false); this.render(); }
+        else this.setAutoScale(r.pane);
+        return;
+      }
       const sc = r.pane.scale; // auto-scale switches off only once the axis is actually dragged
       this.drag = { kind: 'pscale', y0: y, min0: sc.min, max0: sc.max, pane: r.pane };
     } else if (r.kind === 'time') {
@@ -1441,7 +1460,7 @@ export class Chart extends Emitter {
         this.render(); return;
       }
       let cur = '';
-      if (r.kind === 'price') { const ab = r.pane?._autoBtn; cur = ab && x >= ab[0] && x <= ab[0] + ab[2] && y >= ab[1] && y <= ab[1] + ab[3] ? 'pointer' : 'ns-resize'; }
+      if (r.kind === 'price') { const hit = (b) => b && x >= b[0] && x <= b[0] + b[2] && y >= b[1] && y <= b[1] + b[3]; cur = hit(r.pane?._autoBtn) || hit(r.pane?._logBtn) ? 'pointer' : 'ns-resize'; }
       else if (r.kind === 'time') cur = 'ew-resize';
       else if (r.kind === 'sep') cur = 'row-resize';
       else if (r.kind === 'plot') {
