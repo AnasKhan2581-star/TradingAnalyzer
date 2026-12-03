@@ -107,6 +107,8 @@ function paintCrossBar(x) {
   if (!x) { const q = hub.quote(w.sym.id); if (q) paintHeader(q); return; }
   const b = x.bar, prec = symbolPrecision(w.sym, b.c), up = b.c >= b.o, cls = up ? 'up' : 'down';
   const base = x.prev ? x.prev.c : b.o, d = b.c - base;
+  // keep the values over the plot area so they never run into the price scale (wraps to a 2nd line instead)
+  box.style.maxWidth = Math.max(160, w.chart.plotW - 16) + 'px';
   box.innerHTML = '';
   for (const [k, v] of [['O', b.o], ['H', b.h], ['L', b.l], ['C', b.c]]) box.append(el('span', { class: 'mo-i' }, el('i', {}, k), el('b', { class: cls }, fmtPrice(v, prec))));
   box.append(el('span', { class: 'mo-i' }, el('b', { class: d >= 0 ? 'up' : 'down' }, `${fmtSigned(d, prec)} (${fmtPct(base ? (d / base) * 100 : 0)})`)));
