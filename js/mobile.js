@@ -27,6 +27,8 @@ export function initMobile(a) {
   app.on('layouts', applyInset); app.on('loaded', applyInset); window.addEventListener('resize', debounce(applyInset, 150));
   const refresh = () => { renderHeader(); renderWheels(); };
   for (const ev of ['symbol', 'interval', 'active', 'loaded', 'indicators', 'recent', 'layouts']) app.on(ev, refresh);
+  app.on('crossbar', (w, x) => { if (w === app.active) paintCrossBar(x); });
+  app.on('active', () => paintCrossBar(null));
   app.on('drawstate', (w, st) => {
     if (w !== app.active) return;
     if (st && isMobile() && !document.body.classList.contains('draw-mode')) toggleDrawMode(true);
@@ -74,7 +76,7 @@ function buildHeader() {
       el('button', { class: 'mh-pill', onclick: () => intervalPicker() }, el('span', { class: 'mh-mk' }), el('span', { class: 'mh-iv' })),
       el('span', { class: 'mh-sp' }),
       el('button', { class: 'mh-cur', onclick: () => detailsSheet() }, el('span', { class: 'mh-ccy' }), el('span', { html: I.chevron }))),
-    el('div', { class: 'mh-px' }, el('span', { class: 'mh-last' }), el('span', { class: 'mh-chg' })),
+    el('div', { class: 'mh-px' }, el('span', { class: 'mh-last' }), el('span', { class: 'mh-chg' }), el('span', { class: 'mh-ohlc' })),
     el('div', { class: 'mh-row3' },
       el('button', { class: 'mh-ind', onclick: () => toggleLegend() }, el('span', { class: 'mh-caret', html: I.chevron }), el('span', { class: 'mh-cnt' })),
       el('button', { class: 'mh-addind', title: 'Indicators', html: I.fx, onclick: () => D.indicatorsDialog(app) })),
@@ -96,6 +98,18 @@ function renderHeader() {
   h.querySelector('.mh-ind').classList.toggle('open', !w.chart.legendCollapsed);
   h.querySelector('.mh-row3').style.display = n ? '' : 'none';
   const q = hub.quote(s.id); if (q) paintHeader(q);
+}
+// tapping a candle shows its O/H/L/C in the header (like TradingView mobile); back to the live quote when the crosshair goes away
+function paintCrossBar(x) {
+  const w = app.active, h = $('#mhead'); if (!w || !h) return;
+  const box = h.querySelector('.mh-ohlc'); if (!box) return;
+  h.classList.toggle('xohlc', !!x);
+  if (!x) { const q = hub.quote(w.sym.id); if (q) paintHeader(q); return; }
+  const b = x.bar, prec = symbolPrecision(w.sym, b.c), up = b.c >= b.o, cls = up ? 'up' : 'down';
+  const base = x.prev ? x.prev.c : b.o, d = b.c - base;
+  box.innerHTML = '';
+  for (const [k, v] of [['O', b.o], ['H', b.h], ['L', b.l], ['C', b.c]]) box.append(el('span', { class: 'mo-i' }, el('i', {}, k), el('b', { class: cls }, fmtPrice(v, prec))));
+  box.append(el('span', { class: 'mo-i' }, el('b', { class: d >= 0 ? 'up' : 'down' }, `${fmtSigned(d, prec)} (${fmtPct(base ? (d / base) * 100 : 0)})`)));
 }
 function paintHeader(q) {
   const w = app.active, h = $('#mhead'); if (!w || !h) return;

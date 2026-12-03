@@ -870,3 +870,13 @@ img.sym-badge.coin { background: transparent; object-fit: contain; }
 }
 /* keyboard hints are noise on touch-only devices */
 @media (pointer: coarse) and (max-width: 768px) { .mi-short { display: none; } }
+
+/* mobile header: OHLC of the candle under the crosshair */
+.mh-ohlc { display: none; }
+#mhead.xohlc .mh-last, #mhead.xohlc .mh-chg { display: none; }
+#mhead.xohlc .mh-ohlc { display: flex; flex-wrap: wrap; column-gap: 8px; row-gap: 0; font-size: 13px; line-height: 20px; }
+.mh-ohlc .mo-i { display: inline-flex; gap: 3px; white-space: nowrap; }
+.mh-ohlc i { font-style: normal; color: var(--text2); }
+.mh-ohlc b { font-weight: 500; }
+.mh-ohlc .up { color: var(--up, #089981); }
+.mh-ohlc .down { color: var(--down, #F23645); }

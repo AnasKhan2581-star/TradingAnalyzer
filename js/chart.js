@@ -612,7 +612,16 @@ export class Chart extends Emitter {
   }
 
   /* --------------------------- drawing --------------------------- */
+  // tells listeners which bar is under the crosshair (null when the crosshair goes away)
+  _emitCrossBar() {
+    const i = this.cross ? this.cross.idx : null, b = i != null ? this.disp[i] : null;
+    const key = b ? `${i}:${b.o}:${b.h}:${b.l}:${b.c}` : null;
+    if (key === this._cbKey) return;
+    this._cbKey = key;
+    this.emit('crossbar', b ? { idx: i, bar: b, prev: this.disp[i - 1] || null } : null);
+  }
   _draw() {
+    this._emitCrossBar();
     const ctx = this.ctx, th = this.theme, S = this.settings;
     this._calc();
     // axis width from current price range
@@ -1331,7 +1340,7 @@ export class Chart extends Emitter {
       }
       if (this.selected) { this.selected = null; this.emit('select', null); }
       const sc = r.pane.scale;
-      this.drag = { kind: 'pan', x0: x, y0: y, r0: this.rightIdx, min0: sc.min, max0: sc.max, pane: r.pane, moved: false, touch };
+      this.drag = { kind: 'pan', x0: x, y0: y, r0: this.rightIdx, min0: sc.min, max0: sc.max, pane: r.pane, moved: false, touch, hadCross: !!(touch && this.cross && !this.cross.tdraw) };
       if (touch) this.cross = { idx: Math.round(this.xToIdx(x)), y, pane: r.pane, touch: true };
       this.canvas.style.cursor = 'grabbing';
     } else if (r.kind === 'price') {
@@ -1523,7 +1532,8 @@ export class Chart extends Emitter {
     else if (dr.kind === 'pan') {
       this.canvas.style.cursor = 'crosshair';
       if (!dr.moved) this.emit('click', { t: this.idxT(Math.round(this.xToIdx(x))), idx: Math.round(this.xToIdx(x)), price: this.y2p(dr.pane, y) });
-      if (dr.touch && !dr.moved) { this.cross = { idx: Math.round(this.xToIdx(x)), y, pane: dr.pane }; }
+      // tap shows the crosshair, a second tap hides it (TradingView mobile)
+      if (dr.touch && !dr.moved) { this.cross = dr.hadCross ? null : { idx: Math.round(this.xToIdx(x)), y, pane: dr.pane }; if (!this.cross) this.emit('crosshair', null); }
       else if (dr.touch) this.cross = null;
     }
     this.render();

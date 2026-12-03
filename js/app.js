@@ -65,6 +65,7 @@ class ChartWidget {
     c.on('contextmenu', (e) => app.chartContextMenu(this, e));
     c.on('click', (e) => app.onChartClick(this, e));
     c.on('drawstate', (st) => app.emit('drawstate', this, st));
+    c.on('crossbar', (x) => app.emit('crossbar', this, x));
     c.on('autoscale', () => { if (this === app.active) app.updateBottomBar(); });
     c.on('history', () => { if (this === app.active) app.updateUndoRedo(); });
   }
