@@ -97,6 +97,13 @@ const FIB_RET = [
   { v: 3.618, color: '#9C27B0', on: true }, { v: 4.236, color: '#E91E63', on: true },
 ];
 const FIB_EXT = FIB_RET.map((l) => ({ ...l, on: l.v <= 2.618 }));
+// Fib Retracement default look: dashed lines, no fill, "level (price)" labels on the left
+const FIB_RET_DEFAULT = [
+  { v: 0, color: '#787B86', on: true }, { v: 0.17, color: '#F7E26B', on: true }, { v: 0.236, color: '#F23645', on: false },
+  { v: 0.382, color: '#2962FF', on: true }, { v: 0.5, color: '#66BB6A', on: true }, { v: 0.6, color: '#FF9800', on: true },
+  { v: 0.618, color: '#089981', on: false }, { v: 0.65, color: '#089981', on: false }, { v: 0.786, color: '#43A047', on: true },
+  { v: 1, color: '#F23645', on: true }, { v: 1.618, color: '#2962FF', on: false }, { v: 2.618, color: '#F23645', on: false },
+];
 
 const BASE = { color: '#2962FF', width: 2, lineStyle: 'solid', fill: 'rgba(41,98,255,0.15)', fillOn: true, text: '', fontSize: 14, textColor: '', bold: false, extendLeft: false, extendRight: false, showLabels: true };
 
@@ -364,7 +371,7 @@ reg({
 // --- Fibonacci & Gann ---
 reg({
   id: 'fibretrace', name: 'Fib Retracement', group: 'fib', n: 2, props: ['width', 'lineStyle', 'extend', 'labels', 'levels', 'fill'],
-  defaults: { levels: FIB_RET, width: 1, fillOn: true, reverse: false },
+  defaults: { levels: FIB_RET_DEFAULT, width: 1, lineStyle: 'dashed', fillOn: false, showLabels: true, reverse: false },
   draw(c, d, P) {
     const { ctx } = c, st = d.style; const [p0, p1] = d.points;
     let xa = Math.min(P[0].x, P[1].x), xb = Math.max(P[0].x, P[1].x);
@@ -375,7 +382,7 @@ reg({
     lv.forEach((l, i) => {
       applyStroke(ctx, st, l.color); line(ctx, { x: xa, y: ys[i] }, { x: xb, y: ys[i] });
       d._hit.push({ seg: [{ x: xa, y: ys[i] }, { x: xb, y: ys[i] }] });
-      if (st.showLabels) { ctx.font = FONT(11); ctx.fillStyle = l.color; ctx.textAlign = 'right'; ctx.textBaseline = 'middle'; ctx.fillText(`${l.v} (${c.fmt(p1.p + (p0.p - p1.p) * l.v)})`, xa - 4, ys[i]); }
+      if (st.showLabels) { ctx.font = FONT(13); ctx.fillStyle = l.color; ctx.textAlign = 'right'; ctx.textBaseline = 'middle'; ctx.fillText(`${l.v} (${c.fmt(p1.p + (p0.p - p1.p) * l.v)})`, xa - 6, ys[i]); }
     });
     ctx.setLineDash([4, 4]); ctx.lineWidth = 1; ctx.strokeStyle = '#787B86'; line(ctx, P[0], P[1]);
     d._hit.push({ seg: [P[0], P[1]] });
