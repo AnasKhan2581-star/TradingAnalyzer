@@ -1303,6 +1303,8 @@ export class Chart extends Emitter {
       const { x, y } = this._pos(e), r = this._region(x, y);
       if (this.creating) { this.cancel(); return; }
       const d = r.kind === 'plot' ? this._hitDrawing(x, y) : null;
+      // on touch screens a long-press on the chart is the crosshair gesture, not the context menu
+      if (this._lastDownTouch && r.kind === 'plot' && !d) return;
       if (d) this.select(d);
       this.emit('contextmenu', { clientX: e.clientX, clientY: e.clientY, region: r.kind, pane: r.pane, drawing: d, price: r.pane ? this.y2p(r.pane, y) : null, t: this.idxT(Math.round(this.xToIdx(x))) });
     });
@@ -1321,6 +1323,7 @@ export class Chart extends Emitter {
     }
     const r = this._region(x, y);
     const touch = e.pointerType === 'touch';
+    this._lastDownTouch = touch;
     if (r.kind === 'plot' && touch && this.touchMode) {
       if (!this.tcur) this._syncTouchCursor(true);
       this.drag = { kind: 'tcur', x0: x, y0: y, cx0: this.tcur.x, cy0: this.tcur.y, moved: false };
@@ -1353,8 +1356,22 @@ export class Chart extends Emitter {
       }
       if (this.selected) { this.selected = null; this.emit('select', null); }
       const sc = r.pane.scale;
-      this.drag = { kind: 'pan', x0: x, y0: y, r0: this.rightIdx, min0: sc.min, max0: sc.max, pane: r.pane, moved: false, touch, hadCross: !!(touch && this.cross && !this.cross.tdraw) };
-      if (touch) this.cross = { idx: Math.round(this.xToIdx(x)), y, pane: r.pane, touch: true };
+      // TradingView mobile: long-press shows the crosshair; while it is shown, dragging moves it and a tap hides it
+      if (touch && this.cross && !this.cross.tdraw) { this.drag = { kind: 'xhair', x0: x, y0: y, moved: false, touch }; return; }
+      const pan = this.drag = { kind: 'pan', x0: x, y0: y, lx: x, ly: y, r0: this.rightIdx, min0: sc.min, max0: sc.max, pane: r.pane, moved: false, touch };
+      if (touch) {
+        clearTimeout(this._lpTimer);
+        this._lpTimer = setTimeout(() => {
+          if (this.drag !== pan || this.pointers.size > 1 || Math.hypot(pan.lx - pan.x0, pan.ly - pan.y0) > 8) return;
+          this.rightIdx = pan.r0; if (!pan.pane.scale.auto) { pan.pane.scale.min = pan.min0; pan.pane.scale.max = pan.max0; }
+          this.drag = { kind: 'xhair', x0: pan.x0, y0: pan.y0, moved: true, touch: true };
+          const idx = Math.round(this.xToIdx(pan.lx));
+          this.cross = { idx, y: pan.ly, pane: pan.pane };
+          this.emit('crosshair', { idx, t: this.idxT(idx), price: this.y2p(pan.pane, pan.ly) });
+          try { navigator.vibrate?.(8); } catch (e) { /* not allowed */ }
+          this.render();
+        }, 420);
+      }
       this.canvas.style.cursor = 'grabbing';
     } else if (r.kind === 'price') {
       const ab = r.pane._autoBtn;
@@ -1482,12 +1499,14 @@ export class Chart extends Emitter {
       case 'pan': {
         const dx = x - dr.x0, dy = y - dr.y0;
         if (Math.abs(dx) + Math.abs(dy) > 3) dr.moved = true;
+        dr.lx = x; dr.ly = y;
         this.rightIdx = dr.r0 - dx / this.spacing;
         const sc = dr.pane.scale;
         if (!sc.auto) { const span = dr.max0 - dr.min0, dv = (dy / dr.pane.h) * span * (sc.inverted ? -1 : 1); sc.min = dr.min0 + dv; sc.max = dr.max0 + dv; }
         if (dr.touch) this.cross = null;
         this._clampView(); break;
       }
+      case 'xhair': if (Math.hypot(x - dr.x0, y - dr.y0) > 6) dr.moved = true; break;
       case 'pscale': {
         if (Math.abs(y - dr.y0) < 3 && dr.pane.scale.auto) break;
         if (dr.pane.scale.auto) { dr.pane.scale.auto = false; this.emit('autoscale', false); }
@@ -1536,9 +1555,14 @@ export class Chart extends Emitter {
     const { x, y } = this._pos(e);
     this.pointers.delete(e.pointerId);
     const dr = this.drag;
+    clearTimeout(this._lpTimer);
     if (dr?.kind === 'pinch') { if (this.pointers.size < 2) this.drag = null; return; }
     this.drag = null;
     if (!dr) return;
+    if (dr.kind === 'xhair') {
+      if (!dr.moved) { this.cross = null; this.emit('crosshair', null); }
+      this.render(); return;
+    }
     if (dr.kind === 'tcur') { if (!dr.moved) this._touchTap(); this.render(); return; }
     if (dr.kind === 'brush') { const d = this.creating?.d; if (d && d.points.length > 1) this._finish(); else { this.drawings = this.drawings.filter((q) => q !== d); this.creating = null; } }
     else if (dr.kind === 'create') {
@@ -1551,9 +1575,7 @@ export class Chart extends Emitter {
     else if (dr.kind === 'pan') {
       this.canvas.style.cursor = 'crosshair';
       if (!dr.moved) this.emit('click', { t: this.idxT(Math.round(this.xToIdx(x))), idx: Math.round(this.xToIdx(x)), price: this.y2p(dr.pane, y) });
-      // tap shows the crosshair, a second tap hides it (TradingView mobile)
-      if (dr.touch && !dr.moved) { this.cross = dr.hadCross ? null : { idx: Math.round(this.xToIdx(x)), y, pane: dr.pane }; if (!this.cross) this.emit('crosshair', null); }
-      else if (dr.touch) this.cross = null;
+      if (dr.touch) this.cross = null;
     }
     this.render();
   }
