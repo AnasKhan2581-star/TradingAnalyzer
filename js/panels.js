@@ -7,6 +7,7 @@ import { TOOLS } from './drawings.js';
 import { I, TOOL_ICON } from './icons.js';
 import { menu, contextMenu, promptText, toast, confirmDlg } from './ui.js';
 import * as D from './dialogs.js';
+import { pickAndAdd, sortable, moveInList } from './wlist.js';
 
 const DEFAULT_WL = [
   { name: 'MAJORS', open: true, items: ['BINANCE:BTCUSDT', 'BINANCE:ETHUSDT', 'BINANCE:BNBUSDT', 'BINANCE:SOLUSDT', 'BINANCE:XRPUSDT', 'BINANCE:DOGEUSDT'] },
@@ -115,7 +116,7 @@ export class Panels {
     const ib = (icon, title, fn) => el('button', { class: 'icon-btn', html: I[icon], title, onclick: (e) => fn(e.currentTarget) });
     switch (this.cur) {
       case 'watchlist': {
-        body.append(head('Watchlist', ib('plus', 'Add symbol', () => D.symbolSearch(this.app, (s) => this.addSymbol(s.id))), ib('dots', 'More', (b) => this.wlMenu(b))));
+        body.append(head('Watchlist', ib('plus', 'Add symbol', () => D.symbolSearch(this.app, (s) => pickAndAdd(this.app, s.id))), ib('dots', 'More', (b) => this.wlMenu(b))));
         this.wlEl = el('div', { class: 'wl' }); this.detEl = el('div', { class: 'details' });
         const split = el('div', { class: 'det-resize', title: 'Drag to resize · double-click to reset' }, el('span', { class: 'grip-h' }));
         body.append(this.wlEl, split, this.detEl);
@@ -156,10 +157,11 @@ export class Panels {
   renderWatchlist() {
     const box = this.wlEl; if (!box) return;
     box.innerHTML = ''; this.rows.clear();
+    if (!box._sortable) { box._sortable = true; sortable(box, { onMove: (fs, id, ts, after) => { moveInList(this.app, fs, id, ts, after); this.renderWatchlist(); this.app.emit('watchlist'); } }); }
     box.append(el('div', { class: 'wl-hdr' }, el('span', {}, 'Symbol'), el('span', {}, 'Last'), el('span', {}, 'Chg'), el('span', {}, 'Chg%')));
     const activeId = this.app.active?.cfg.symbol;
     this.wl.forEach((sec, si) => {
-      const h = el('div', { class: 'wl-sec' + (sec.open ? ' open' : '') }, el('span', { class: 'wl-caret', html: I.chevron }), el('span', {}, sec.name));
+      const h = el('div', { class: 'wl-sec' + (sec.open ? ' open' : ''), 'data-wl-sec': '', dataset: { sec: si } }, el('span', { class: 'wl-caret', html: I.chevron }), el('span', {}, sec.name));
       h.addEventListener('click', () => { sec.open = !sec.open; this.saveWl(); this.renderWatchlist(); });
       h.addEventListener('contextmenu', (e) => {
         e.preventDefault();
@@ -174,7 +176,7 @@ export class Panels {
       for (const id of sec.items) {
         const s = findSymbol(id); if (!s) continue;
         const last = el('span', { class: 'wl-last' }), chg = el('span', { class: 'wl-chg' }), pct = el('span', { class: 'wl-pct' });
-        const row = el('div', { class: 'wl-row' + (id === activeId ? ' active' : ''), draggable: 'true' },
+        const row = el('div', { class: 'wl-row' + (id === activeId ? ' active' : ''), 'data-wl-item': '', dataset: { sec: si, id } },
           el('span', { class: 'wl-sym' }, symbolLogo(s, 'sm'), el('span', { class: 'wl-name', title: `${s.name} · ${exchangeName(s)}` }, s.symbol), el('span', { class: 'wl-ex' + (s.exchange === 'BINANCE' ? ' bin' : ''), title: exchangeName(s) }, EXCHANGES[s.exchange]?.short || '')),
           last, chg, pct,
           el('button', { class: 'wl-x', title: 'Remove', html: '&times;', onclick: (e) => { e.stopPropagation(); sec.items = sec.items.filter((x) => x !== id); this.saveWl(); this.renderWatchlist(); } }));
@@ -189,17 +191,6 @@ export class Panels {
             { divider: true },
             { label: 'Remove from watchlist', icon: 'trash', danger: true, onClick: () => { sec.items = sec.items.filter((x) => x !== id); this.saveWl(); this.renderWatchlist(); } },
           ]);
-        });
-        row.addEventListener('dragstart', (e) => { e.dataTransfer.setData('text/plain', JSON.stringify({ id, si })); });
-        row.addEventListener('dragover', (e) => { e.preventDefault(); row.classList.add('drop'); });
-        row.addEventListener('dragleave', () => row.classList.remove('drop'));
-        row.addEventListener('drop', (e) => {
-          e.preventDefault(); row.classList.remove('drop');
-          try {
-            const src = JSON.parse(e.dataTransfer.getData('text/plain'));
-            const from = this.wl[src.si]; from.items = from.items.filter((x) => x !== src.id);
-            const idx = sec.items.indexOf(id); sec.items.splice(idx, 0, src.id); this.saveWl(); this.renderWatchlist();
-          } catch { /* */ }
         });
         box.append(row);
         this.rows.set(id, { last, chg, pct, s, row });

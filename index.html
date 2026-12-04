@@ -118,7 +118,7 @@
       css.rel = 'stylesheet'; css.href = 'css/style.css' + q;
       css.onload = css.onerror = () => document.documentElement.classList.add('css-ready');
       document.head.append(css);
-      const mods = ['main', 'app', 'mobile', 'util', 'symbols', 'datafeed', 'chart', 'drawings', 'indicators', 'icons', 'ui', 'dialogs', 'panels', 'bottom', 'account', 'cloud', 'firebase-config'];
+      const mods = ['main', 'app', 'mobile', 'util', 'symbols', 'datafeed', 'chart', 'drawings', 'indicators', 'icons', 'ui', 'dialogs', 'panels', 'bottom', 'account', 'cloud', 'firebase-config', 'wlist'];
       if (q && HTMLScriptElement.supports && HTMLScriptElement.supports('importmap')) {
         const map = document.createElement('script'); map.type = 'importmap';
         map.textContent = JSON.stringify({ imports: Object.fromEntries(mods.map((m) => [new URL('js/' + m + '.js', location.href).href, new URL('js/' + m + '.js' + q, location.href).href])) });

@@ -8,6 +8,7 @@ import { menu, toast, promptText, contextMenu, closePopup } from './ui.js';
 import * as D from './dialogs.js';
 import * as Account from './account.js';
 import { cloud } from './cloud.js';
+import { pickAndAdd, sortable, moveInList, isSorting, activeListSymbols } from './wlist.js';
 
 let app;
 let tab = 'chart';
@@ -28,6 +29,7 @@ export function initMobile(a) {
   const refresh = () => { renderHeader(); renderWheels(); };
   for (const ev of ['symbol', 'interval', 'active', 'loaded', 'indicators', 'recent', 'layouts']) app.on(ev, refresh);
   app.on('crossbar', (w, x) => { if (w === app.active) paintCrossBar(x); });
+  app.on('watchlist', () => { renderWheels(); if (tab === 'watchlist') renderPage(); });
   app.on('active', () => paintCrossBar(null));
   app.on('drawstate', (w, st) => {
     if (w !== app.active) return;
@@ -190,11 +192,10 @@ function makeWheel(box, items, sel, onPick, onTapSel) {
 }
 function renderWheels() {
   const w = app.active; if (!w || !$('#mbar .sym-wheel')) return;
-  let recent = store.get('recentSymbols', []).filter((id) => findSymbol(id));
-  if (!recent.includes(w.cfg.symbol)) recent.unshift(w.cfg.symbol);
-  for (const s of ['BINANCE:BTCUSDT', 'BINANCE:ETHUSDT', 'BINANCE:SOLUSDT', 'BINANCE:XRPUSDT']) if (recent.length < 4 && !recent.includes(s)) recent.push(s);
-  recent = recent.filter((id) => findSymbol(id));
-  recent = recent.slice(0, 12);
+  // the symbol wheel scrolls through the active watchlist, top section to last
+  let recent = activeListSymbols(app).slice(0, 300);
+  if (!recent.length) recent = ['BINANCE:BTCUSDT', 'BINANCE:ETHUSDT', 'BINANCE:SOLUSDT', 'BINANCE:XRPUSDT'].filter((id) => findSymbol(id));
+  if (!recent.includes(w.cfg.symbol) && findSymbol(w.cfg.symbol)) recent.unshift(w.cfg.symbol);
   makeWheel($('#mbar .sym-wheel'), recent.map((id) => findSymbol(id).symbol.replace(/USDT$/, '').slice(0, 8)), recent.indexOf(w.cfg.symbol),
     (i) => app.active.setSymbol(recent[i]), () => D.symbolSearch(app, (s) => app.active.setSymbol(s.id)));
   let ivs = [...new Set([...app.favIntervals, w.cfg.interval])].sort((a, b) => intervalById(a).ms - intervalById(b).ms);
@@ -388,6 +389,7 @@ function symRow(id, opt = {}) {
   });
   row.addEventListener('pointermove', (e) => {
     if (e.pointerId !== pid) return;
+    if (isSorting()) { mode = null; return; }
     const mx = e.clientX - x0, my = e.clientY - y0;
     if (!mode) {
       if (Math.abs(mx) < 8 && Math.abs(my) < 8) return;
@@ -405,7 +407,7 @@ function symRow(id, opt = {}) {
   const end = (e) => {
     if (e.pointerId !== pid) return;
     pid = null;
-    if (mode !== 'h') { mode = null; return; }
+    if (mode !== 'h' || isSorting()) { mode = null; return; }
     row._swiped = true; setTimeout(() => { row._dragging = false; }, 50);
     row.style.transition = 'transform .2s ease-out';
     if (dx < -wrap.offsetWidth * 0.45) { doDelete(); return; }
@@ -448,20 +450,20 @@ function switchList(id) {
   app.panels.wl = next.data || [{ name: 'MY LIST', open: true, items: [] }];
   app.panels.saveWl(); st.active = id; store.set('wlLists', st);
   if (app.panels.cur === 'watchlist') app.panels.render();
-  renderPage();
+  renderPage(); renderWheels();
 }
 function watchlistPage(page) {
   const P = app.panels, st = wlState();
   const head = pageHead('Watchlist',
     iconBtn('dots', 'More', (b) => menu(b, [
-      { label: 'Add symbol', icon: 'plus', onClick: () => D.symbolSearch(app, (s) => { P.addSymbol(s.id); renderPage(); }) },
+      { label: 'Add symbol', icon: 'plus', onClick: () => D.symbolSearch(app, (s) => pickAndAdd(app, s.id, renderPage)) },
       { label: 'Add section', icon: 'plus', onClick: async () => { const n = await promptText('Section name', 'NEW SECTION'); if (n) { P.wl.push({ name: n.toUpperCase(), open: true, items: [] }); P.saveWl(); renderPage(); } } },
       { label: 'Sort by change %', icon: 'chart', onClick: () => { for (const s of P.wl) s.items.sort((a, b) => (hub.quote(b)?.chgPct || 0) - (hub.quote(a)?.chgPct || 0)); P.saveWl(); renderPage(); } },
       { label: 'Sort by symbol', icon: 'menu', onClick: () => { for (const s of P.wl) s.items.sort(); P.saveWl(); renderPage(); } },
       { label: 'Expand all', icon: 'chevron', onClick: () => { P.wl.forEach((s) => (s.open = true)); P.saveWl(); renderPage(); } },
       { label: 'Collapse all', icon: 'chevron', onClick: () => { P.wl.forEach((s) => (s.open = false)); P.saveWl(); renderPage(); } },
     ])),
-    iconBtn('search', 'Add symbol', () => D.symbolSearch(app, (s) => { P.addSymbol(s.id); renderPage(); })));
+    iconBtn('search', 'Add symbol', () => D.symbolSearch(app, (s) => pickAndAdd(app, s.id, renderPage))));
   const lists = el('div', { class: 'wl-lists' },
     iconBtn('menu', 'Manage lists', (b) => {
       const cur = st.lists.find((l) => l.id === st.active);
@@ -481,7 +483,7 @@ function watchlistPage(page) {
     } }, el('span', { html: I.plus }), 'Add list'));
   const body = el('div', { class: 'mp-body' });
   P.wl.forEach((sec, si) => {
-    const h = el('div', { class: 'ms-sec' + (sec.open ? ' open' : '') }, el('span', { class: 'ms-caret', html: I.chevronR }), el('span', {}, titleCase(sec.name)), el('span', { class: 'ms-n' }, sec.items.length));
+    const h = el('div', { class: 'ms-sec' + (sec.open ? ' open' : ''), 'data-wl-sec': '', dataset: { sec: si } }, el('span', { class: 'ms-caret', html: I.chevronR }), el('span', {}, titleCase(sec.name)), el('span', { class: 'ms-n' }, sec.items.length));
     h.addEventListener('click', () => { sec.open = !sec.open; P.saveWl(); renderPage(); });
     h.addEventListener('contextmenu', (e) => { e.preventDefault(); contextMenu(e.clientX, e.clientY, [
       { label: 'Rename section', icon: 'pencil', onClick: async () => { const n = await promptText('Rename section', sec.name); if (n) { sec.name = n.toUpperCase(); P.saveWl(); renderPage(); } } },
@@ -491,16 +493,19 @@ function watchlistPage(page) {
     body.append(h);
     if (!sec.open) return;
     for (const id of sec.items) {
-      const r = symRow(id, { menu: (e) => contextMenu(e.clientX, e.clientY, [
+      const menuFor = (e) => contextMenu(e.clientX, e.clientY, [
         { label: 'Open chart', icon: 'chart', onClick: () => { app.active.setSymbol(id); setTab('chart'); } },
         { label: 'Add alert', icon: 'alarm', onClick: () => { app.active.setSymbol(id); setTab('chart'); D.alertDialog(app); } },
         { label: 'Trade', icon: 'trade', onClick: () => app.bottom.trading.ticket(id, 'buy') },
         { label: 'Remove from watchlist', icon: 'trash', danger: true, onClick: () => removeItem(sec, id) },
-      ]), onDelete: () => removeItem(sec, id) });
-      if (r) body.append(r);
+      ]);
+      const r = symRow(id, { menu: menuFor, onDelete: () => removeItem(sec, id) });
+      if (r) { r.setAttribute('data-wl-item', ''); r.dataset.sec = si; r.dataset.id = id; r._menu = menuFor; body.append(r); }
     }
   });
-  body.append(el('button', { class: 'mp-add', onclick: () => D.symbolSearch(app, (s) => { P.addSymbol(s.id); renderPage(); }) }, el('span', { html: I.plus }), 'Add symbol'));
+  body.append(el('button', { class: 'mp-add', onclick: () => D.symbolSearch(app, (s) => pickAndAdd(app, s.id, renderPage)) }, el('span', { html: I.plus }), 'Add symbol'));
+  // long-press a row and drag it up/down, within its section or into another one; long-press and let go opens its menu
+  sortable(body, { onMove: (fs, id, ts, after) => { moveInList(app, fs, id, ts, after); renderPage(); renderWheels(); }, onHold: (item, ev) => item._menu?.(ev) });
   page.append(head, lists, body);
 }
 function removeItem(sec, id) {
