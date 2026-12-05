@@ -197,7 +197,12 @@ class App extends Emitter {
     this.layout = store.get('layout', '1');
     this.cfgs = store.get('widgets', null) || [defaultWidget()];
     this.activeIdx = Math.min(store.get('active', 0), this.cfgs.length - 1);
-    this.favIntervals = store.get('favIntervals', ['1m', '5m', '15m', '1h', '4h', '1d', '1w']);
+    this.favIntervals = store.get('favIntervals', ['1m', '5m', '15m', '1h', '4h', '1d', '1w', '1M']);
+    // one-time: monthly (1M) joins the favourite intervals, so it shows in the interval bar and the mobile wheel
+    if (!store.get('favMonthAdded', false)) {
+      if (!this.favIntervals.includes('1M')) { this.favIntervals.push('1M'); store.set('favIntervals', this.favIntervals); }
+      store.set('favMonthAdded', true);
+    }
     this.favTools = store.get('favTools', ['trendline', 'hline', 'fibretrace', 'path', 'rect', 'long']);
     // one-time: add the Path tool to existing quick-drawing bars (TradingView has it there by default)
     if (!store.get('favPathAdded', false)) {
