@@ -11,6 +11,7 @@ import { pickAndAdd, sortable, moveInList } from './wlist.js';
 
 const DEFAULT_WL = [
   { name: 'MAJORS', open: true, items: ['BINANCE:BTCUSDT', 'BINANCE:ETHUSDT', 'BINANCE:BNBUSDT', 'BINANCE:SOLUSDT', 'BINANCE:XRPUSDT', 'BINANCE:DOGEUSDT'] },
+  { name: 'METALS', open: true, items: ['BITGET:XAUUSDT.P', 'BITGET:XAGUSDT.P', 'OKX:XPTUSDT.P', 'OKX:XPDUSDT.P'] },
   { name: 'ALTCOINS', open: true, items: ['BINANCE:ADAUSDT', 'BINANCE:AVAXUSDT', 'BINANCE:LINKUSDT', 'BINANCE:SUIUSDT', 'BINANCE:TONUSDT', 'BINANCE:PEPEUSDT', 'BINANCE:NEARUSDT'] },
   { name: 'COINBASE', open: false, items: ['COINBASE:BTCUSD', 'COINBASE:ETHUSD', 'COINBASE:SOLUSD', 'COINBASE:XRPUSD'] },
   { name: 'OKX', open: false, items: ['OKX:BTCUSDT', 'OKX:ETHUSDT', 'OKX:SOLUSDT'] },
@@ -30,6 +31,13 @@ export class Panels {
     this.app = app;
     this.cur = isMobile() ? null : store.get('rightPanel', window.innerWidth > 1100 ? 'watchlist' : null);
     this.wl = store.get('watchlist', DEFAULT_WL);
+    // one-time: give existing watchlists the new METALS section (gold, silver, platinum, palladium)
+    if (!store.get('wlMetalsAdded', false)) {
+      const has = this.wl.some((sec) => sec.items.some((id) => /^(BITGET|OKX):X(AU|AG|PT|PD)USDT\.P$/.test(id)));
+      if (!has) this.wl.splice(Math.min(1, this.wl.length), 0, JSON.parse(JSON.stringify(DEFAULT_WL.find((x) => x.name === 'METALS'))));
+      store.set('wlMetalsAdded', true);
+      if (!has) store.set('watchlist', this.wl);
+    }
     this.width = store.get('rpWidth', 320);
     this.rows = new Map();
     this.ratingCache = new Map();

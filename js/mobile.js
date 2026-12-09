@@ -196,7 +196,7 @@ function renderWheels() {
   let recent = activeListSymbols(app).slice(0, 300);
   if (!recent.length) recent = ['BINANCE:BTCUSDT', 'BINANCE:ETHUSDT', 'BINANCE:SOLUSDT', 'BINANCE:XRPUSDT'].filter((id) => findSymbol(id));
   if (!recent.includes(w.cfg.symbol) && findSymbol(w.cfg.symbol)) recent.unshift(w.cfg.symbol);
-  makeWheel($('#mbar .sym-wheel'), recent.map((id) => findSymbol(id).symbol.replace(/USDT$/, '').slice(0, 8)), recent.indexOf(w.cfg.symbol),
+  makeWheel($('#mbar .sym-wheel'), recent.map((id) => findSymbol(id).symbol.replace(/USDT(\.P)?$/, '$1').slice(0, 8)), recent.indexOf(w.cfg.symbol),
     (i) => app.active.setSymbol(recent[i]), () => D.symbolSearch(app, (s) => app.active.setSymbol(s.id)));
   let ivs = [...new Set([...app.favIntervals, w.cfg.interval])].sort((a, b) => intervalById(a).ms - intervalById(b).ms);
   makeWheel($('#mbar .iv-wheel'), ivs.map(ivShort), ivs.indexOf(w.cfg.interval), (i) => app.setIntervalActive(ivs[i]), () => intervalPicker());

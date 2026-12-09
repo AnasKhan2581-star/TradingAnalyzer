@@ -31,7 +31,7 @@ export function symbolSearch(app, onPick, opts = {}) {
         el('span', { class: 'ss-sym' }, hl(s.symbol, input.value)),
         el('span', { class: 'ss-name' }, s.name),
         el('span', { class: 'ss-px' }, q ? fmtPrice(q.last, symbolPrecision(s, q.last)) : ''),
-        el('span', { class: 'ss-type' }, s.quote),
+        el('span', { class: 'ss-type' }, s.perp ? 'perp' : s.quote),
         el('span', { class: 'ss-feed', style: { '--exc': EXCHANGES[s.exchange]?.color }, title: exchangeName(s) }, exchangeName(s)));
       row.addEventListener('click', () => { onPick(s); d.close(); });
       list.append(row);

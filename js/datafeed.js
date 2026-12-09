@@ -4,7 +4,7 @@
 //   Coinbase, OKX, Bitget, Kraken – REST, polled every few seconds
 // Timeframes an exchange does not provide are built by aggregating a smaller native timeframe.
 import { Emitter, intervalById, alignTime, MIN, HOUR, DAY } from './util.js';
-import { SYMBOLS, EXCHANGES, makeSymbol, setUniverse, saveUniverseCache, setCoinNames, findSymbol } from './symbols.js';
+import { SYMBOLS, EXCHANGES, METALS, makeSymbol, setUniverse, saveUniverseCache, setCoinNames, findSymbol } from './symbols.js';
 
 async function getJSON(url, timeout = 12000) {
   const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), timeout);
@@ -34,6 +34,7 @@ const asc = (bars) => bars.sort((a, b) => a.t - b.t).filter((b, i, a) => !i || b
 
 /* ------------------------------------------------------------------ adapters */
 const BN = 'https://data-api.binance.vision';
+const BG_MIX = 'https://api.bitget.com/api/v2/mix/market';
 const BN_WS = ['wss://data-stream.binance.vision/ws', 'wss://stream.binance.com:9443/ws'];
 
 const ADAPTERS = {
@@ -102,19 +103,30 @@ const ADAPTERS = {
         const s = makeSymbol('OKX', x.instId.slice(0, -5), 'USDT', x.instId, qv, last);
         syms.push(s); quotes.push([s.id, quoteOf(last, num(x.open24h), num(x.high24h), num(x.low24h), num(x.vol24h), qv)]);
       }
+      // metal perpetuals (gold, silver, platinum, palladium); volCcy24h is in the base unit (oz)
+      try {
+        const sw = (await getJSON('https://www.okx.com/api/v5/market/tickers?instType=SWAP', 20000)).data || [];
+        for (const x of sw) {
+          const b = x.instId.split('-')[0]; if (!METALS.includes(b) || x.instId !== `${b}-USDT-SWAP`) continue;
+          const last = num(x.last), bv = num(x.volCcy24h);
+          const s = makeSymbol('OKX', b, 'USDT', x.instId, bv * last, last, true);
+          syms.push(s); quotes.push([s.id, quoteOf(last, num(x.open24h), num(x.high24h), num(x.low24h), bv, bv * last)]);
+        }
+      } catch { /* spot list still usable */ }
       return { syms, quotes };
     },
-    rows: (d) => (d.data || []).map((k) => ({ t: +k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] })),
+    // swaps report volume in contracts at k[5]; k[6] is the base-currency amount
+    rows: (d, perp) => (d.data || []).map((k) => ({ t: +k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +(perp ? k[6] : k[5]) })),
     async klines(s, nat, endTime) {
-      if (!endTime) return asc(this.rows(await getJSON(`https://www.okx.com/api/v5/market/candles?instId=${s.native}&bar=${this.bar[nat]}&limit=300`)));
+      if (!endTime) return asc(this.rows(await getJSON(`https://www.okx.com/api/v5/market/candles?instId=${s.native}&bar=${this.bar[nat]}&limit=300`), s.perp));
       let after = endTime, out = [];
       for (let i = 0; i < 3; i++) {
-        const b = this.rows(await getJSON(`https://www.okx.com/api/v5/market/history-candles?instId=${s.native}&bar=${this.bar[nat]}&limit=100&after=${after}`));
+        const b = this.rows(await getJSON(`https://www.okx.com/api/v5/market/history-candles?instId=${s.native}&bar=${this.bar[nat]}&limit=100&after=${after}`), s.perp);
         if (!b.length) break; out = out.concat(b); after = Math.min(...b.map((x) => x.t));
       }
       return asc(out);
     },
-    async latest(s, nat) { return asc(this.rows(await getJSON(`https://www.okx.com/api/v5/market/candles?instId=${s.native}&bar=${this.bar[nat]}&limit=100`))); },
+    async latest(s, nat) { return asc(this.rows(await getJSON(`https://www.okx.com/api/v5/market/candles?instId=${s.native}&bar=${this.bar[nat]}&limit=100`), s.perp)); },
   },
 
   BITGET: {
@@ -129,19 +141,36 @@ const ADAPTERS = {
         const s = makeSymbol('BITGET', x.symbol.slice(0, -4), 'USDT', x.symbol, qv, last);
         syms.push(s); quotes.push([s.id, quoteOf(last, num(x.open), num(x.high24h), num(x.low24h), num(x.baseVolume), qv)]);
       }
+      // metal perpetuals (USDT-margined futures)
+      try {
+        const fu = (await getJSON(`${BG_MIX}/tickers?productType=USDT-FUTURES`, 20000)).data || [];
+        for (const x of fu) {
+          const b = x.symbol.slice(0, -4); if (!METALS.includes(b) || x.symbol !== b + 'USDT') continue;
+          const last = num(x.lastPr), qv = num(x.usdtVolume || x.quoteVolume);
+          const s = makeSymbol('BITGET', b, 'USDT', x.symbol, qv, last, true);
+          syms.push(s); quotes.push([s.id, quoteOf(last, num(x.open24h), num(x.high24h), num(x.low24h), num(x.baseVolume), qv)]);
+        }
+      } catch { /* spot list still usable */ }
       return { syms, quotes };
+    },
+    // futures use upper-case hour granularities
+    mixGran: { '1m': '1m', '3m': '3m', '5m': '5m', '15m': '15m', '30m': '30m', '1h': '1H', '4h': '4H', '6h': '6Hutc', '12h': '12Hutc', '1d': '1Dutc', '3d': '3Dutc', '1w': '1Wutc', '1M': '1Mutc' },
+    url(s, nat, kind, extra) {
+      return s.perp
+        ? `${BG_MIX}/${kind}?symbol=${s.native}&productType=USDT-FUTURES&granularity=${this.mixGran[nat]}${extra}`
+        : `https://api.bitget.com/api/v2/spot/market/${kind}?symbol=${s.native}&granularity=${this.gran[nat]}${extra}`;
     },
     rows: (d) => (d.data || []).map((k) => ({ t: +k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] })),
     async klines(s, nat, endTime) {
-      if (!endTime) return asc(this.rows(await getJSON(`https://api.bitget.com/api/v2/spot/market/candles?symbol=${s.native}&granularity=${this.gran[nat]}&limit=1000`)));
+      if (!endTime) return asc(this.rows(await getJSON(this.url(s, nat, 'candles', '&limit=1000'))));
       let end = endTime - 1, out = [];
       for (let i = 0; i < 3; i++) {
-        const b = this.rows(await getJSON(`https://api.bitget.com/api/v2/spot/market/history-candles?symbol=${s.native}&granularity=${this.gran[nat]}&limit=200&endTime=${end}`));
+        const b = this.rows(await getJSON(this.url(s, nat, 'history-candles', `&limit=200&endTime=${end}`)));
         if (!b.length) break; out = out.concat(b); end = Math.min(...b.map((x) => x.t)) - 1;
       }
       return asc(out);
     },
-    async latest(s, nat) { return asc(this.rows(await getJSON(`https://api.bitget.com/api/v2/spot/market/candles?symbol=${s.native}&granularity=${this.gran[nat]}&limit=100`))); },
+    async latest(s, nat) { return asc(this.rows(await getJSON(this.url(s, nat, 'candles', '&limit=100')))); },
   },
 
   KRAKEN: {

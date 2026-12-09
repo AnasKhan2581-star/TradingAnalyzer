@@ -898,3 +898,7 @@ img.sym-badge.coin { background: transparent; object-fit: contain; }
 .wlp-sec.has { color: var(--muted); }
 .wlp-n { color: var(--muted); font-size: 12px; }
 .wlp-sec.has .wlp-n { color: var(--up); }
+
+/* metals (gold, silver, platinum, palladium) */
+.sym-badge.metal { text-transform: none; color: #2a2108; font-size: 10px; letter-spacing: -.2px; box-shadow: inset 0 0 0 1px rgba(255,255,255,.35); }
+.sym-badge.metal.lg { font-size: 15px; } .sym-badge.metal.xl { font-size: 19px; } .sym-badge.metal.sm { font-size: 9px; }
